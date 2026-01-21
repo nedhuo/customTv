@@ -9,6 +9,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import java.security.MessageDigest
 import javax.inject.Inject
@@ -38,8 +39,8 @@ class VideoListViewModel @Inject constructor(
     private val _uiState = MutableStateFlow<VideoListUiState>(VideoListUiState.Idle)
     val uiState: StateFlow<VideoListUiState> = _uiState.asStateFlow()
 
-    private val _selectedCategory = MutableStateFlow<String?>(null)
-    val selectedCategory: StateFlow<String?> = _selectedCategory.asStateFlow()
+    private val _selectedCategory = MutableStateFlow<VideoCategory?>(null)
+    val selectedCategory: StateFlow<VideoCategory?> = _selectedCategory.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -55,7 +56,10 @@ class VideoListViewModel @Inject constructor(
      * Load video list from URL
      */
     fun loadVideos(sourceUrl: String, page: Int = 1) {
-        if (page == 1) {
+        // 如果是第一页且当前没有数据，才显示全屏加载 loading
+        // 如果已有数据（例如下拉刷新），则不显示全屏 loading，以免列表闪烁消失
+        val currentState = _uiState.value
+        if (page == 1 && currentState !is VideoListUiState.Success) {
             _uiState.value = VideoListUiState.Loading
         }
 
@@ -111,13 +115,13 @@ class VideoListViewModel @Inject constructor(
     /**
      * Select a category
      */
-    fun selectCategory(category: String?) {
+    fun selectCategory(category: VideoCategory?) {
         _selectedCategory.value = category
         if (category == null) {
             loadVideos("http://www.meowtv.vip/")
         } else {
             viewModelScope.launch {
-                videoRepository.getVideosByCategory(category).collect { videos ->
+                videoRepository.getVideosByCategory(category.name).collect { videos ->
                     _uiState.value = VideoListUiState.Success(
                         videos = videos,
                         categories = emptyList(),
@@ -129,18 +133,23 @@ class VideoListViewModel @Inject constructor(
     }
 
     /**
-     * Load cached videos from database
+     * Load cached videos from database (One-shot)
      */
     private fun loadCachedVideos() {
         viewModelScope.launch {
-            videoRepository.getAllVideos().collect { videos ->
-                if (_uiState.value is VideoListUiState.Idle) {
+            // 仅在初始化时加载一次缓存
+            try {
+                // Room Flow 总是会发射至少一个值（即使是空列表）
+                val videos = videoRepository.getAllVideos().firstOrNull() ?: emptyList()
+                if (_uiState.value is VideoListUiState.Idle && videos.isNotEmpty()) {
                     _uiState.value = VideoListUiState.Success(
                         videos = videos,
                         categories = emptyList(),
                         pageInfo = null
                     )
                 }
+            } catch (e: Exception) {
+                // Ignore errors during cache load
             }
         }
     }
@@ -163,7 +172,7 @@ class VideoListViewModel @Inject constructor(
      * Refresh videos
      */
     fun refresh() {
-        val sourceUrl = _selectedCategory.value ?: "http://www.meowtv.vip/"
+        val sourceUrl = _selectedCategory.value?.url ?: "http://www.meowtv.vip/"
         val query = _searchQuery.value
 
         if (query.isNotBlank()) {

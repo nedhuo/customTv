@@ -72,7 +72,7 @@ class VideoSourceRepositoryImpl @Inject constructor(
         )
     }
 
-    override suspend fun incrementVideoCount(id: String, count: Int = 1) {
+    override suspend fun incrementVideoCount(id: String, count: Int) {
         videoSourceDao.incrementVideoCount(id, count)
     }
 

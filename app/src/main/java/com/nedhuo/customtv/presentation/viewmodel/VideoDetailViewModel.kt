@@ -69,7 +69,7 @@ class VideoDetailViewModel @Inject constructor(
         }
     }
 
-    private fun loadVideoFromCache(url: String) {
+    private suspend fun loadVideoFromCache(url: String) {
         val cachedVideo = videoRepository.getVideoById(generateVideoId(url))
         if (cachedVideo != null) {
             _uiState.value = VideoDetailUiState.Success(

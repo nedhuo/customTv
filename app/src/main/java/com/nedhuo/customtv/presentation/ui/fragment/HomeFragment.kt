@@ -143,12 +143,12 @@ class HomeFragment : Fragment() {
         val chip = Chip(requireContext()).apply {
             text = category.name
             isCheckable = true
-            setOnClickListener { viewModel.selectCategory(category.name) }
+            setOnClickListener { viewModel.selectCategory(category) }
         }
         binding.categoryChipGroup.addView(chip)
     }
 
-    private fun updateCategorySelection(category: String?) {
+    private fun updateCategorySelection(category: VideoCategory?) {
         val chipGroup = binding.categoryChipGroup
         for (i in 0 until chipGroup.childCount) {
             val chip = chipGroup.getChildAt(i) as? Chip
@@ -157,10 +157,10 @@ class HomeFragment : Fragment() {
         }
     }
 
-    private fun isChipSelected(chip: Chip?, index: Int, category: String?): Boolean {
+    private fun isChipSelected(chip: Chip?, index: Int, category: VideoCategory?): Boolean {
         return when {
             category == null && index == 0 -> true
-            category != null && chip?.text == category -> true
+            category != null && chip?.text == category.name -> true
             else -> false
         }
     }

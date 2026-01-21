@@ -11,7 +11,7 @@ import javax.inject.Singleton
 /**
  * Result wrapper for parsing operations
  */
-sealed class ParseException(message: String, cause: Throwable? = null) : Exception(message, cause)
+open class ParseException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /**
  * HTML parser for extracting video data from web pages
@@ -89,7 +89,7 @@ class HtmlParser @Inject constructor() {
             ".video-list li",
             ".list-item",
             ".movie-item",
-            ". vod-item",
+            ".vod-item",
             "[class*='video']",
             "[class*='movie']",
             ".page-content li"
@@ -170,6 +170,7 @@ class HtmlParser @Inject constructor() {
                             VideoCategory(
                                 id = generateVideoId(href),
                                 name = element.text().trim(),
+                                url = href,
                                 description = null,
                                 sortOrder = index
                             )

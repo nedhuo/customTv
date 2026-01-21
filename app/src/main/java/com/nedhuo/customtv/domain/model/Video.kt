@@ -30,6 +30,7 @@ data class Video(
  * 视频分类数据模型
  * @param id 分类唯一标识
  * @param name 分类名称
+ * @param url 分类页面 URL
  * @param description 分类描述
  * @param parentId 父分类 ID
  * @param sortOrder 排序顺序
@@ -37,6 +38,7 @@ data class Video(
 data class VideoCategory(
     val id: String,
     val name: String,
+    val url: String,
     val description: String?,
     val parentId: String? = null,
     val sortOrder: Int = 0
@@ -47,13 +49,14 @@ data class VideoCategory(
  * @param sourceUrl 源站 URL
  * @param videos 视频列表
  * @param categories 分类列表
- * @param pageInfo 分页信息
+ * @param isConfig 是否为配置源解析结果
  */
 data class ParseResult(
     val sourceUrl: String,
     val videos: List<Video>,
     val categories: List<VideoCategory>,
-    val pageInfo: PageInfo?
+    val pageInfo: PageInfo?,
+    val isConfig: Boolean = false
 )
 
 /**

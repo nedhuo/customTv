@@ -8,6 +8,8 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.*
 import javax.inject.Inject
 
+import kotlinx.coroutines.flow.first
+
 /**
  * Foreground service for parsing video sources in background
  * Keeps the app alive during parsing and shows progress via notification
@@ -94,36 +96,88 @@ class ParsingService : Service() {
                 val result = videoRepository.parseVideoList(sourceUrl, page = 1, sourceId = sourceId)
 
                 if (result != null) {
-                    // Success
-                    android.util.Log.d("ParsingService", "解析成功: ${result.videos.size} 个视频")
-                    videoSourceRepository.markParsingSuccess(sourceId, result.videos.size)
+                    if (result.isConfig) {
+                        android.util.Log.d("ParsingService", "配置源解析成功，开始获取子站点...")
+                        videoSourceRepository.markParsingSuccess(sourceId, 0)
 
-                    // Send success broadcast and notification
-                    notificationHelper.sendParsingSuccessBroadcast(
-                        sourceId,
-                        sourceName,
-                        result.videos.size
-                    )
-                    notificationHelper.showParsingSuccessNotification(
-                        sourceName,
-                        result.videos.size
-                    )
+                        // Notify user
+                        notificationHelper.updateParsingNotification(
+                            sourceName,
+                            1f,
+                            "配置导入成功，准备解析子站点...",
+                            0,
+                            0
+                        )
 
-                    // Update final notification
-                    val finalNotification = notificationHelper.createParsingNotification(
-                        sourceName = sourceName,
-                        progress = 1f,
-                        currentStep = "解析完成",
-                        currentCount = result.videos.size,
-                        totalCount = result.videos.size
-                    )
-                    notificationHelper.updateParsingNotification(
-                        sourceName,
-                        1f,
-                        "解析完成",
-                        result.videos.size,
-                        result.videos.size
-                    )
+                        // Chain: Fetch one of the sites
+                        val sources = videoSourceRepository.getEnabledSources().first()
+                        val nextSource = sources.firstOrNull { it.baseUrl != sourceUrl }
+
+                        if (nextSource != null) {
+                            android.util.Log.d("ParsingService", "自动触发子站点解析: ${nextSource.name}")
+                            // Launch next parsing in a new coroutine scope to avoid cancellation
+                            serviceScope.launch {
+                                delay(1000) // Give a small delay
+                                startParsing(nextSource.id, nextSource.name, nextSource.baseUrl)
+                            }
+                        } else {
+                            android.util.Log.w("ParsingService", "未找到可用的子站点")
+                        }
+                    } else {
+                        // Success - Content Parsed
+                        android.util.Log.d("ParsingService", "解析成功: ${result.videos.size} 个视频")
+                        videoSourceRepository.markParsingSuccess(sourceId, result.videos.size)
+
+                        // Chain: Fetch final video link (Detail Parse) for the first video
+                        if (result.videos.isNotEmpty()) {
+                            val firstVideo = result.videos.first()
+                            android.util.Log.d("ParsingService", "自动解析第一个视频详情: ${firstVideo.title}")
+
+                            notificationHelper.updateParsingNotification(
+                                sourceName,
+                                0.9f,
+                                "正在解析视频详情: ${firstVideo.title}...",
+                                result.videos.size,
+                                result.videos.size
+                            )
+
+                            try {
+                                val detail = videoRepository.parseVideoDetail(firstVideo.url)
+                                if (detail != null) {
+                                    android.util.Log.d("ParsingService", "视频详情解析成功: ${detail.playUrl}")
+                                }
+                            } catch (e: Exception) {
+                                android.util.Log.e("ParsingService", "视频详情解析失败", e)
+                            }
+                        }
+
+                        // Send success broadcast and notification
+                        notificationHelper.sendParsingSuccessBroadcast(
+                            sourceId,
+                            sourceName,
+                            result.videos.size
+                        )
+                        notificationHelper.showParsingSuccessNotification(
+                            sourceName,
+                            result.videos.size
+                        )
+
+                        // Update final notification
+                        val finalNotification = notificationHelper.createParsingNotification(
+                            sourceName = sourceName,
+                            progress = 1f,
+                            currentStep = "解析完成",
+                            currentCount = result.videos.size,
+                            totalCount = result.videos.size
+                        )
+                        notificationHelper.updateParsingNotification(
+                            sourceName,
+                            1f,
+                            "解析完成",
+                            result.videos.size,
+                            result.videos.size
+                        )
+                    }
 
                 } else {
                     // Failed (null result)

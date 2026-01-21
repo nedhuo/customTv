@@ -41,6 +41,7 @@ data class CategoryEntity(
     @PrimaryKey
     val id: String,
     val name: String,
+    val url: String,
     val description: String?,
     val parentId: String?,
     val sortOrder: Int = 0,

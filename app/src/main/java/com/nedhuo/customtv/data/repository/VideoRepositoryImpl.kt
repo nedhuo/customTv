@@ -8,8 +8,11 @@ import com.nedhuo.customtv.data.local.entity.CategoryEntity
 import com.nedhuo.customtv.data.local.mapper.VideoMapper.toDomain
 import com.nedhuo.customtv.data.local.mapper.VideoMapper.toDomainList
 import com.nedhuo.customtv.data.local.mapper.VideoMapper.toEntity
+import com.nedhuo.customtv.data.local.mapper.VideoSourceMapper.toEntity
 import com.nedhuo.customtv.data.remote.HtmlParser
 import com.nedhuo.customtv.data.remote.VideoApiService
+import com.nedhuo.customtv.data.remote.parser.ParsingStrategyFactory
+import com.nedhuo.customtv.data.remote.parser.base.ParsingResult
 import com.nedhuo.customtv.domain.constant.Constants.DEFAULT_SEARCH_URL
 import com.nedhuo.customtv.domain.constant.Constants.UTF_8_ENCODING
 import com.nedhuo.customtv.domain.model.ParseProgress
@@ -32,11 +35,13 @@ import javax.inject.Singleton
 @Singleton
 class VideoRepositoryImpl @Inject constructor(
     private val videoApiService: VideoApiService,
-    private val htmlParser: HtmlParser,
+    private val parsingStrategyFactory: ParsingStrategyFactory,
     private val videoDao: VideoDao,
     private val categoryDao: CategoryDao,
     private val videoSourceDao: VideoSourceDao,
-    private val videoSourceRepository: VideoSourceRepository
+    private val videoSourceRepository: VideoSourceRepository,
+    // 保留旧的 parser 以兼容（如果需要）或直接移除
+    private val htmlParser: HtmlParser // 用于 parseVideoDetail 和 searchVideos
 ) : VideoRepository {
 
     companion object {
@@ -51,15 +56,42 @@ class VideoRepositoryImpl @Inject constructor(
                 val fullUrl = buildFullUrl(url, page)
                 Log.d(TAG, "请求 URL: $fullUrl")
                 updateParsingProgressToFetching(sourceId)
-                val html = videoApiService.getPage(fullUrl)
-                Log.d(TAG, "获取 HTML 成功, 长度: ${html.length}")
-                updateParsingProgressToParsing(sourceId)
-                val result = htmlParser.parseVideoList(html, fullUrl)
-                Log.d(TAG, "解析成功, 找到 ${result.videos.size} 个视频, ${result.categories.size} 个分类")
-                saveVideosToDatabase(result, sourceId)
-                saveCategoriesToDatabase(result, sourceId)
-                markParsingSuccess(sourceId, result.videos.size)
-                result
+                val content = videoApiService.getPage(fullUrl)
+                Log.d(TAG, "获取内容成功, 长度: ${content.length}")
+
+                updateParsingProgress(sourceId, "正在解析内容...", 0.4f)
+                
+                // 使用工厂模式获取策略并解析
+                val result = parsingStrategyFactory.parse(content, fullUrl)
+                
+                when (result) {
+                    is ParsingResult.Config -> {
+                        Log.d(TAG, "检测到配置源, 包含 ${result.sources.size} 个视频源")
+                        updateParsingProgress(sourceId, "正在保存视频源...", 0.6f)
+                        result.sources.forEach { source ->
+                            videoSourceDao.insertSource(source.toEntity())
+                        }
+                        Log.d(TAG, "视频源保存完成")
+                        markParsingSuccess(sourceId, 0)
+                        
+                        // 返回配置结果
+                        ParseResult(
+                            sourceUrl = fullUrl,
+                            videos = emptyList(),
+                            categories = emptyList(),
+                            pageInfo = null,
+                            isConfig = true
+                        )
+                    }
+                    is ParsingResult.Content -> {
+                        val parseResult = result.result
+                        Log.d(TAG, "解析成功, 找到 ${parseResult.videos.size} 个视频")
+                        saveVideosToDatabase(parseResult, sourceId)
+                        saveCategoriesToDatabase(parseResult, sourceId)
+                        markParsingSuccess(sourceId, parseResult.videos.size)
+                        parseResult
+                    }
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "解析失败", e)
                 markParsingFailed(sourceId, e)
@@ -68,7 +100,13 @@ class VideoRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun updateParsingStatusToParsing(sourceId: String?) {
+    private suspend fun updateParsingProgress(sourceId: String?, step: String, progress: Float) {
+        sourceId?.let {
+            videoSourceRepository.updateParsingProgress(it, ParseProgress(step, progress))
+        }
+    }
+
+    private suspend fun updateParsingStatusToParsing(sourceId: String?) {
         sourceId?.let {
             Log.d(TAG, "更新状态为 PARSING, sourceId: $it")
             videoSourceRepository.updateParsingStatus(it, ParsingStatus.PARSING)
@@ -76,13 +114,13 @@ class VideoRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun updateParsingProgressToFetching(sourceId: String?) {
+    private suspend fun updateParsingProgressToFetching(sourceId: String?) {
         sourceId?.let {
             videoSourceRepository.updateParsingProgress(it, ParseProgress("正在获取 HTML...", 0.2f))
         }
     }
 
-    private fun updateParsingProgressToParsing(sourceId: String?) {
+    private suspend fun updateParsingProgressToParsing(sourceId: String?) {
         sourceId?.let {
             videoSourceRepository.updateParsingProgress(it, ParseProgress("正在解析视频列表...", 0.4f))
         }
@@ -102,6 +140,10 @@ class VideoRepositoryImpl @Inject constructor(
             )
         }
         Log.d(TAG, "开始保存 ${result.videos.size} 个视频到数据库")
+        
+        // 删除该来源 URL 下的旧数据，确保数据一致性（处理视频被移除的情况）
+        videoDao.deleteVideosBySourceUrl(result.sourceUrl)
+        
         val videoEntities = result.videos.map { it.toEntity() }
         videoDao.insertVideos(videoEntities)
         Log.d(TAG, "视频保存完成")
@@ -112,7 +154,14 @@ class VideoRepositoryImpl @Inject constructor(
             videoSourceRepository.updateParsingProgress(it, ParseProgress("正在保存分类...", 0.8f))
         }
         val categoryEntities = result.categories.map {
-            CategoryEntity(it.id, it.name, it.description, it.parentId, it.sortOrder)
+            CategoryEntity(
+                id = it.id,
+                name = it.name,
+                url = it.url,
+                description = it.description,
+                parentId = it.parentId,
+                sortOrder = it.sortOrder
+            )
         }
         categoryDao.insertCategories(categoryEntities)
         Log.d(TAG, "分类保存完成, 共 ${categoryEntities.size} 个")
@@ -190,7 +239,7 @@ class VideoRepositoryImpl @Inject constructor(
 
     override fun getAllCategories(): Flow<List<VideoCategory>> {
         return categoryDao.getAllCategories().map { entities ->
-            entities.map { entity -> VideoCategory(entity.id, entity.name, entity.description, entity.parentId, entity.sortOrder) }
+            entities.map { entity -> VideoCategory(entity.id, entity.name, entity.url, entity.description, entity.parentId, entity.sortOrder) }
         }
     }
 }

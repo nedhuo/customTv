@@ -43,6 +43,7 @@ object CategoryMapper {
     fun CategoryEntity.toDomain(): VideoCategory = VideoCategory(
         id = id,
         name = name,
+        url = url,
         description = description,
         parentId = parentId,
         sortOrder = sortOrder
@@ -51,6 +52,7 @@ object CategoryMapper {
     fun VideoCategory.toEntity(): CategoryEntity = CategoryEntity(
         id = id,
         name = name,
+        url = url,
         description = description,
         parentId = parentId,
         sortOrder = sortOrder

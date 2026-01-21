@@ -50,6 +50,9 @@ interface VideoDao {
 
     @Query("SELECT COUNT(*) FROM videos")
     suspend fun getVideoCount(): Int
+
+    @Query("DELETE FROM videos WHERE sourceUrl = :sourceUrl")
+    suspend fun deleteVideosBySourceUrl(sourceUrl: String)
 }
 
 /**
