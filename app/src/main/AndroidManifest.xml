@@ -2,7 +2,29 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Network permissions -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- Storage permissions for downloads -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29"
+        tools:ignore="ScopedStorage" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+
+    <!-- Foreground service for downloads and parsing -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Wake lock for downloads -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <application
+        android:name=".CustomTvApplication"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -10,6 +32,60 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.CustomTv" />
+        android:theme="@style/Theme.CustomTv"
+        android:usesCleartextTraffic="true"
+        tools:targetApi="31">
+
+        <activity
+            android:name=".presentation.ui.activity.MainActivity"
+            android:exported="true"
+            android:theme="@style/Theme.CustomTv">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".presentation.ui.activity.VideoPlayerActivity"
+            android:exported="false"
+            android:theme="@style/Theme.CustomTv.Fullscreen"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+
+        <activity
+            android:name=".presentation.ui.activity.SettingsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.CustomTv" />
+
+        <activity
+            android:name=".presentation.ui.activity.DatabaseViewerActivity"
+            android:exported="false"
+            android:theme="@style/Theme.CustomTv"
+            android:label="数据库查看" />
+
+        <!-- Download Service -->
+        <service
+            android:name=".data.service.DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Parsing Service -->
+        <service
+            android:name=".presentation.service.ParsingService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Parsing Progress Receiver -->
+        <receiver
+            android:name=".presentation.service.ParsingProgressReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.nedhuo.customtv.ACTION_PARSING_PROGRESS" />
+                <action android:name="com.nedhuo.customtv.ACTION_PARSING_SUCCESS" />
+                <action android:name="com.nedhuo.customtv.ACTION_PARSING_FAILED" />
+            </intent-filter>
+        </receiver>
+
+    </application>
 
 </manifest>

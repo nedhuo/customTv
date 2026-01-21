@@ -1,0 +1,19 @@
+# Ktlint configuration for CustomTV Android Project
+# Based on Kotlin official code style and project guidelines
+
+android: true
+basic: true
+comment-wrapping: true
+experimental: false
+indent-size: 4
+max-line-length: 120
+
+# Disable specific rules that conflict with project guidelines
+disabled_rules:
+  - no-wildcard-imports
+
+# Editorconfig override
+editorconfig: true
+
+# Custom rule sets if needed
+# custom-rule-sets: []
