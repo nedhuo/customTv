@@ -14,22 +14,22 @@ import com.nedhuo.customtv.data.local.entity.*
 @Database(
     entities = [
         VideoEntity::class,
-        CategoryEntity::class,
+        TvBoxSourceEntity::class,
+        SiteEntity::class,
         DownloadEntity::class,
-        PlaybackHistoryEntity::class,
-        VideoSourceEntity::class
+        PlaybackHistoryEntity::class
     ],
-    version = 2,
+    version = 4,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class CustomTvDatabase : RoomDatabase() {
 
     abstract fun videoDao(): VideoDao
-    abstract fun categoryDao(): CategoryDao
+    abstract fun tvBoxSourceDao(): TvBoxSourceDao
+    abstract fun siteDao(): SiteDao
     abstract fun downloadDao(): DownloadDao
     abstract fun playbackHistoryDao(): PlaybackHistoryDao
-    abstract fun videoSourceDao(): VideoSourceDao
 
     companion object {
         const val DATABASE_NAME = "customtv_database"
@@ -72,6 +72,173 @@ abstract class CustomTvDatabase : RoomDatabase() {
                     ALTER TABLE video_sources
                     ADD COLUMN parseProgressTotal INTEGER NOT NULL DEFAULT 0
                 """)
+            }
+        }
+        
+        /**
+         * Migration from version 2 to 3
+         * Add AppConfig entity and extend VideoSource entity with TVBox fields
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                // Create app_config table
+                database.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `app_config` (
+                        `id` INTEGER NOT NULL, 
+                        `spider` TEXT, 
+                        `wallpaper` TEXT, 
+                        `currentSourceId` TEXT, 
+                        `jsonConfigUrl` TEXT, 
+                        `updatedAt` INTEGER NOT NULL, 
+                        PRIMARY KEY(`id`)
+                    )
+                """)
+                
+                // Add columns to video_sources table
+                database.execSQL("ALTER TABLE `video_sources` ADD COLUMN `type` INTEGER NOT NULL DEFAULT 0")
+                database.execSQL("ALTER TABLE `video_sources` ADD COLUMN `api` TEXT")
+                database.execSQL("ALTER TABLE `video_sources` ADD COLUMN `ext` TEXT")
+                database.execSQL("ALTER TABLE `video_sources` ADD COLUMN `jar` TEXT")
+                database.execSQL("ALTER TABLE `video_sources` ADD COLUMN `playerType` INTEGER")
+                database.execSQL("ALTER TABLE `video_sources` ADD COLUMN `searchable` INTEGER NOT NULL DEFAULT 0")
+                database.execSQL("ALTER TABLE `video_sources` ADD COLUMN `quickSearch` INTEGER NOT NULL DEFAULT 0")
+                database.execSQL("ALTER TABLE `video_sources` ADD COLUMN `filterable` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `tvbox_sources` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `configUrl` TEXT NOT NULL,
+                        `spider` TEXT,
+                        `wallpaper` TEXT,
+                        `currentSiteId` TEXT,
+                        `isCurrent` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                """)
+                database.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `sites` (
+                        `id` TEXT NOT NULL,
+                        `tvBoxSourceId` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `baseUrl` TEXT NOT NULL,
+                        `isEnabled` INTEGER NOT NULL,
+                        `priority` INTEGER NOT NULL,
+                        `type` INTEGER NOT NULL,
+                        `api` TEXT,
+                        `ext` TEXT,
+                        `jar` TEXT,
+                        `playerType` INTEGER,
+                        `searchable` INTEGER NOT NULL,
+                        `quickSearch` INTEGER NOT NULL,
+                        `filterable` INTEGER NOT NULL,
+                        `categories` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                """)
+                database.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `videos_new` (
+                        `id` TEXT NOT NULL,
+                        `tvBoxSourceId` TEXT NOT NULL,
+                        `siteId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `url` TEXT NOT NULL,
+                        `thumbnailUrl` TEXT,
+                        `duration` INTEGER,
+                        `description` TEXT,
+                        `category` TEXT,
+                        `playUrl` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                """)
+
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_videos_tvBoxSourceId_siteId_url` ON `videos_new` (`tvBoxSourceId`, `siteId`, `url`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_videos_category` ON `videos_new` (`category`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_videos_createdAt` ON `videos_new` (`createdAt`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_videos_tvBoxSourceId_siteId` ON `videos_new` (`tvBoxSourceId`, `siteId`)")
+
+                val currentTime = System.currentTimeMillis()
+                database.execSQL("""
+                    INSERT OR REPLACE INTO `tvbox_sources` (`id`, `name`, `configUrl`, `spider`, `wallpaper`, `currentSiteId`, `isCurrent`, `createdAt`, `updatedAt`)
+                    SELECT
+                        COALESCE(`jsonConfigUrl`, 'default'),
+                        '默认接口源',
+                        COALESCE(`jsonConfigUrl`, ''),
+                        `spider`,
+                        `wallpaper`,
+                        `currentSourceId`,
+                        1,
+                        $currentTime,
+                        $currentTime
+                    FROM `app_config`
+                    WHERE `id` = 1
+                """)
+                database.execSQL("""
+                    INSERT OR IGNORE INTO `tvbox_sources` (`id`, `name`, `configUrl`, `spider`, `wallpaper`, `currentSiteId`, `isCurrent`, `createdAt`, `updatedAt`)
+                    VALUES ('default', '默认接口源', '', NULL, NULL, NULL, 1, $currentTime, $currentTime)
+                """)
+
+                database.execSQL("""
+                    INSERT OR REPLACE INTO `sites` (
+                        `id`, `tvBoxSourceId`, `name`, `baseUrl`, `isEnabled`, `priority`, `type`, `api`, `ext`, `jar`, `playerType`,
+                        `searchable`, `quickSearch`, `filterable`, `categories`, `createdAt`, `updatedAt`
+                    )
+                    SELECT
+                        `id`,
+                        (SELECT COALESCE(`jsonConfigUrl`, 'default') FROM `app_config` WHERE `id` = 1),
+                        `name`,
+                        `baseUrl`,
+                        `isEnabled`,
+                        `priority`,
+                        `type`,
+                        `api`,
+                        `ext`,
+                        `jar`,
+                        `playerType`,
+                        `searchable`,
+                        `quickSearch`,
+                        `filterable`,
+                        NULL,
+                        `createdAt`,
+                        `updatedAt`
+                    FROM `video_sources`
+                """)
+
+                database.execSQL("""
+                    INSERT OR REPLACE INTO `videos_new` (
+                        `id`, `tvBoxSourceId`, `siteId`, `title`, `url`, `thumbnailUrl`, `duration`, `description`, `category`, `playUrl`, `createdAt`, `updatedAt`
+                    )
+                    SELECT
+                        `id`,
+                        (SELECT COALESCE(`jsonConfigUrl`, 'default') FROM `app_config` WHERE `id` = 1),
+                        COALESCE((SELECT `currentSourceId` FROM `app_config` WHERE `id` = 1), 'default_site'),
+                        `title`,
+                        `url`,
+                        `thumbnailUrl`,
+                        `duration`,
+                        `description`,
+                        `category`,
+                        `playUrl`,
+                        `createdAt`,
+                        `updatedAt`
+                    FROM `videos`
+                """)
+
+                database.execSQL("DROP TABLE IF EXISTS `categories`")
+                database.execSQL("DROP TABLE IF EXISTS `video_sources`")
+                database.execSQL("DROP TABLE IF EXISTS `app_config`")
+                database.execSQL("DROP TABLE IF EXISTS `videos`")
+                database.execSQL("ALTER TABLE `videos_new` RENAME TO `videos`")
             }
         }
     }

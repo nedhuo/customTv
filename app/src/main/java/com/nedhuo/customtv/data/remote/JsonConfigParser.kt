@@ -44,6 +44,7 @@ class JsonConfigParser @Inject constructor() {
 
                 VideoSource(
                     id = site.key,
+                    tvBoxSourceId = "default",
                     name = site.name,
                     baseUrl = sourceUrl,
                     isEnabled = true,

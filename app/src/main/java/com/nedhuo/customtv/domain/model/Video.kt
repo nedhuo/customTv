@@ -76,53 +76,29 @@ data class PageInfo(
 )
 
 /**
- * 解析状态枚举
- */
-enum class ParsingStatus {
-    IDLE,       // 未解析
-    PARSING,    // 解析中
-    SUCCESS,    // 解析成功
-    FAILED      // 解析失败
-}
-
-/**
- * 解析进度数据模型
- * @param currentStep 当前步骤描述
- * @param progress 进度（0.0 到 1.0）
- * @param currentCount 已处理数量
- * @param totalCount 预期总数
- * @param errorMessage 错误信息
- */
-data class ParseProgress(
-    val currentStep: String,
-    val progress: Float,
-    val currentCount: Int = 0,
-    val totalCount: Int = 0,
-    val errorMessage: String? = null
-)
-
-/**
  * 视频源配置数据模型
  * @param id 视频源唯一标识
+ * @param tvBoxSourceId 接口源 ID
  * @param name 视频源名称
  * @param baseUrl 基础 URL
  * @param isEnabled 是否启用
  * @param priority 优先级
- * @param parsingStatus 解析状态
- * @param lastParsedAt 上次解析时间
- * @param lastErrorMessage 上次错误信息
- * @param videoCount 视频数量
- * @param parseProgress 解析进度
  */
 data class VideoSource(
     val id: String,
+    val tvBoxSourceId: String,
     val name: String,
     val baseUrl: String,
     val isEnabled: Boolean = true,
     val priority: Int = 0,
-    val parsingStatus: ParsingStatus = ParsingStatus.IDLE,
-    val lastParsedAt: Long? = null,
-    val lastErrorMessage: String? = null,
-    val videoCount: Int = 0,
-    val parseProgress: ParseProgress? = null
+
+    val type: Int = 0,
+    val api: String? = null,
+    val ext: String? = null,
+    val jar: String? = null,
+    val playerType: Int? = null,
+    val searchable: Int = 0,
+    val quickSearch: Int = 0,
+    val filterable: Int = 0,
+    val categories: List<String>? = null
 )

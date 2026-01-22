@@ -4,20 +4,20 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-/**
- * 视频数据 Room 实体
- */
 @Entity(
     tableName = "videos",
     indices = [
-        Index(value = ["url"], unique = true),
+        Index(value = ["tvBoxSourceId", "siteId", "url"]),
         Index(value = ["category"]),
-        Index(value = ["createdAt"])
+        Index(value = ["createdAt"]),
+        Index(value = ["tvBoxSourceId", "siteId"])
     ]
 )
 data class VideoEntity(
     @PrimaryKey
     val id: String,
+    val tvBoxSourceId: String,
+    val siteId: String,
     val title: String,
     val url: String,
     val thumbnailUrl: String?,
@@ -25,32 +25,60 @@ data class VideoEntity(
     val description: String?,
     val category: String?,
     val playUrl: String?,
-    val sourceUrl: String,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )
 
-/**
- * 视频分类 Room 实体
- */
 @Entity(
-    tableName = "categories",
-    indices = [Index(value = ["name"], unique = true)]
+    tableName = "tvbox_sources",
+    indices = [
+        Index(value = ["configUrl"], unique = true),
+        Index(value = ["isCurrent"])
+    ]
 )
-data class CategoryEntity(
+data class TvBoxSourceEntity(
     @PrimaryKey
     val id: String,
     val name: String,
-    val url: String,
-    val description: String?,
-    val parentId: String?,
-    val sortOrder: Int = 0,
-    val createdAt: Long = System.currentTimeMillis()
+    val configUrl: String,
+    val spider: String?,
+    val wallpaper: String?,
+    val currentSiteId: String?,
+    val isCurrent: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
 )
 
-/**
- * 下载任务 Room 实体
- */
+@Entity(
+    tableName = "sites",
+    indices = [
+        Index(value = ["tvBoxSourceId"]),
+        Index(value = ["tvBoxSourceId", "isEnabled"]),
+        Index(value = ["tvBoxSourceId", "priority"])
+    ]
+)
+data class SiteEntity(
+    @PrimaryKey
+    val id: String,
+    val tvBoxSourceId: String,
+    val name: String,
+    val baseUrl: String,
+    val isEnabled: Boolean = true,
+    val priority: Int = 0,
+
+    val type: Int = 0,
+    val api: String? = null,
+    val ext: String? = null,
+    val jar: String? = null,
+    val playerType: Int? = null,
+    val searchable: Int = 0,
+    val quickSearch: Int = 0,
+    val filterable: Int = 0,
+    val categories: List<String>? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
 @Entity(
     tableName = "downloads",
     indices = [
@@ -78,9 +106,6 @@ data class DownloadEntity(
     val completedAt: Long?
 )
 
-/**
- * 播放历史 Room 实体
- */
 @Entity(
     tableName = "playback_history",
     indices = [
@@ -98,30 +123,4 @@ data class PlaybackHistoryEntity(
     val progress: Long = 0,
     val duration: Long = 0,
     val lastPlayedAt: Long = System.currentTimeMillis()
-)
-
-/**
- * 视频源 Room 实体
- */
-@Entity(
-    tableName = "video_sources",
-    indices = [Index(value = ["id"], unique = true)]
-)
-data class VideoSourceEntity(
-    @PrimaryKey
-    val id: String,
-    val name: String,
-    val baseUrl: String,
-    val isEnabled: Boolean = true,
-    val priority: Int = 0,
-    val parsingStatus: String = "IDLE",
-    val lastParsedAt: Long? = null,
-    val lastErrorMessage: String? = null,
-    val videoCount: Int = 0,
-    val parseProgressStep: String? = null,
-    val parseProgressValue: Float = 0f,
-    val parseProgressCurrent: Int = 0,
-    val parseProgressTotal: Int = 0,
-    val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
 )

@@ -42,14 +42,23 @@ class TvBoxConfigParsingStrategy @Inject constructor() : ParsingStrategy {
 
                 VideoSource(
                     id = site.key,
+                    tvBoxSourceId = url,
                     name = site.name,
                     baseUrl = sourceUrl,
                     isEnabled = true,
                     priority = 0,
-                    // 可以在这里扩展更多字段，如 type, playerType 等
+                    type = site.type,
+                    api = site.api,
+                    ext = site.ext,
+                    jar = site.jar,
+                    playerType = site.playerType,
+                    searchable = site.searchable,
+                    quickSearch = site.quickSearch,
+                    filterable = site.filterable,
+                    categories = site.categories
                 )
             }
-            return ParsingResult.Config(sources)
+            return ParsingResult.Config(sources, config.spider, config.wallpaper)
         } catch (e: Exception) {
             throw JsonConfigException("Failed to parse TVBox JSON config", e)
         }

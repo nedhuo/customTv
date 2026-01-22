@@ -1,6 +1,7 @@
 package com.nedhuo.customtv.domain.usecase
 
 import com.nedhuo.customtv.domain.model.VideoSource
+import com.nedhuo.customtv.domain.repository.VideoRepository
 import com.nedhuo.customtv.domain.repository.VideoSourceRepository
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
@@ -58,6 +59,7 @@ class AddVideoSourceUseCase @Inject constructor(
 
             val source = VideoSource(
                 id = UUID.randomUUID().toString(),
+                tvBoxSourceId = "default",
                 name = name.trim(),
                 baseUrl = baseUrl.trim().removeTrailingSlash(),
                 isEnabled = true,
@@ -179,7 +181,8 @@ class HasVideoSourcesUseCase @Inject constructor(
  * Use case for initializing default video source
  */
 class InitializeDefaultSourceUseCase @Inject constructor(
-    private val repository: VideoSourceRepository
+    private val repository: VideoSourceRepository,
+    private val videoRepository: VideoRepository
 ) {
     suspend operator fun invoke(): Result<VideoSource> {
         return try {
@@ -189,16 +192,32 @@ class InitializeDefaultSourceUseCase @Inject constructor(
                 return Result.success(existingSource)
             }
 
-            // Add the default MeowTV source
-            val defaultSource = VideoSource(
-                id = "meowtv_default",
-                name = "MeowTV",
-                baseUrl = "http://www.meowtv.vip",
-                isEnabled = true,
-                priority = 0
-            )
-            repository.addSource(defaultSource)
-            Result.success(defaultSource)
+            // Parse default MeowTV source
+            // This will parse the config, save it as a TvBoxSource, and populate sites
+            val url = "http://www.meowtv.vip"
+            val result = videoRepository.parseVideoList(url)
+
+            if (result != null && result.isConfig) {
+                // After parsing, the repository should have set the default source and site
+                val defaultSource = repository.getDefaultSource()
+                if (defaultSource != null) {
+                    Result.success(defaultSource)
+                } else {
+                    Result.failure(Exception("Config parsed but no default site found"))
+                }
+            } else {
+                // Fallback: Add manually if parsing fails (though this might be just a single site)
+                val defaultSource = VideoSource(
+                    id = "meowtv_default",
+                    tvBoxSourceId = "default",
+                    name = "MeowTV",
+                    baseUrl = url,
+                    isEnabled = true,
+                    priority = 0
+                )
+                repository.addSource(defaultSource)
+                Result.success(defaultSource)
+            }
         } catch (e: Exception) {
             Result.failure(e)
         }

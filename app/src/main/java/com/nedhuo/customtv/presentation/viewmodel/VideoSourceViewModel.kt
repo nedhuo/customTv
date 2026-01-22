@@ -181,16 +181,6 @@ class VideoSourceViewModel @Inject constructor(
      * Parse video source in background service
      */
     fun parseSource(source: VideoSource) {
-        // Check if source is already parsing
-        if (source.parsingStatus == com.nedhuo.customtv.domain.model.ParsingStatus.PARSING) {
-            viewModelScope.launch {
-                _addSourceEvent.emit(
-                    AddSourceEvent.Error("正在解析中，请稍后")
-                )
-            }
-            return
-        }
-
         val intent = ParsingService.createParseIntent(
             context = context,
             sourceId = source.id,

@@ -57,16 +57,6 @@ object Constants {
     }
 
     /**
-     * 解析状态
-     */
-    object ParsingStatus {
-        const val IDLE: String = "IDLE"
-        const val PARSING: String = "PARSING"
-        const val SUCCESS: String = "SUCCESS"
-        const val FAILED: String = "FAILED"
-    }
-
-    /**
      * UTF-8 编码
      */
     const val UTF_8_ENCODING: String = "UTF-8"

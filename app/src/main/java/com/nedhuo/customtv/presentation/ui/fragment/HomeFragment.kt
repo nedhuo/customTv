@@ -51,9 +51,16 @@ class HomeFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         setupRecyclerView()
         setupSearch()
+        setupSourceSelector()
         setupSwipeRefresh()
         observeState()
-        viewModel.loadVideos(DEFAULT_SOURCE_URL)
+        // viewModel.loadVideos(DEFAULT_SOURCE_URL) // 移除硬编码加载，改由 currentSource 驱动
+    }
+
+    private fun setupSourceSelector() {
+        binding.btnSourceSelector.setOnClickListener {
+            showSourceSelectionDialog()
+        }
     }
 
     private fun setupRecyclerView() {
@@ -73,6 +80,39 @@ class HomeFragment : Fragment() {
             }
             true
         }
+        
+        binding.searchInputLayout.setEndIconOnClickListener {
+            showSourceSelectionDialog()
+        }
+    }
+    
+    private fun showSourceSelectionDialog() {
+        val sources = viewModel.availableSources.value
+        if (sources.isEmpty()) {
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+                .setTitle("没有可用源")
+                .setMessage("请前往设置页面添加视频源")
+                .setPositiveButton("去设置") { dialog, _ ->
+                    dialog.dismiss()
+                    findNavController().navigate(R.id.settingsFragment)
+                }
+                .setNegativeButton("取消", null)
+                .show()
+            return
+        }
+        
+        val sourceNames = sources.map { it.name }.toTypedArray()
+        val currentSource = viewModel.currentSource.value
+        val checkedItem = sources.indexOfFirst { it.id == currentSource?.id }.takeIf { it != -1 } ?: 0
+        
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+            .setTitle("切换视频源")
+            .setSingleChoiceItems(sourceNames, checkedItem) { dialog, which ->
+                viewModel.switchSource(sources[which])
+                dialog.dismiss()
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun setupSwipeRefresh() {
@@ -84,6 +124,11 @@ class HomeFragment : Fragment() {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { viewModel.uiState.collect { state -> handleUiState(state) } }
                 launch { viewModel.selectedCategory.collect { category -> updateCategorySelection(category) } }
+                launch { 
+                    viewModel.currentSource.collect { source -> 
+                        binding.btnSourceSelector.text = source?.name ?: "Select Source"
+                    } 
+                }
             }
         }
     }

@@ -3,6 +3,7 @@ package com.nedhuo.customtv.data.remote.parser
 import com.nedhuo.customtv.data.remote.ParseException
 import com.nedhuo.customtv.data.remote.parser.base.ParsingResult
 import com.nedhuo.customtv.data.remote.parser.base.ParsingStrategy
+import com.nedhuo.customtv.data.remote.parser.impl.CmsJsonParsingStrategy
 import com.nedhuo.customtv.data.remote.parser.impl.HtmlParsingStrategy
 import com.nedhuo.customtv.data.remote.parser.impl.TvBoxConfigParsingStrategy
 import javax.inject.Inject
@@ -15,6 +16,7 @@ import javax.inject.Singleton
 @Singleton
 class ParsingStrategyFactory @Inject constructor(
     private val tvBoxConfigParsingStrategy: TvBoxConfigParsingStrategy,
+    private val cmsJsonParsingStrategy: CmsJsonParsingStrategy,
     private val htmlParsingStrategy: HtmlParsingStrategy
 ) {
 
@@ -24,6 +26,7 @@ class ParsingStrategyFactory @Inject constructor(
     private val strategies: List<ParsingStrategy> by lazy {
         listOf(
             tvBoxConfigParsingStrategy,
+            cmsJsonParsingStrategy,
             htmlParsingStrategy
         )
     }

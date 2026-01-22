@@ -27,7 +27,7 @@ object DatabaseModule {
             CustomTvDatabase::class.java,
             CustomTvDatabase.DATABASE_NAME
         )
-            .addMigrations(CustomTvDatabase.MIGRATION_1_2)
+            .addMigrations(CustomTvDatabase.MIGRATION_1_2, CustomTvDatabase.MIGRATION_2_3, CustomTvDatabase.MIGRATION_3_4)
             .fallbackToDestructiveMigration()
             .build()
     }
@@ -40,8 +40,14 @@ object DatabaseModule {
 
     @Provides
     @Singleton
-    fun provideCategoryDao(database: CustomTvDatabase): CategoryDao {
-        return database.categoryDao()
+    fun provideTvBoxSourceDao(database: CustomTvDatabase): TvBoxSourceDao {
+        return database.tvBoxSourceDao()
+    }
+
+    @Provides
+    @Singleton
+    fun provideSiteDao(database: CustomTvDatabase): SiteDao {
+        return database.siteDao()
     }
 
     @Provides
@@ -54,11 +60,5 @@ object DatabaseModule {
     @Singleton
     fun providePlaybackHistoryDao(database: CustomTvDatabase): PlaybackHistoryDao {
         return database.playbackHistoryDao()
-    }
-
-    @Provides
-    @Singleton
-    fun provideVideoSourceDao(database: CustomTvDatabase): VideoSourceDao {
-        return database.videoSourceDao()
     }
 }

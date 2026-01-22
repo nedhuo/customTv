@@ -58,6 +58,12 @@
             android:theme="@style/Theme.CustomTv" />
 
         <activity
+            android:name=".presentation.ui.activity.SourceSelectionActivity"
+            android:exported="false"
+            android:label="Select Source"
+            android:theme="@style/Theme.CustomTv" />
+
+        <activity
             android:name=".presentation.ui.activity.DatabaseViewerActivity"
             android:exported="false"
             android:theme="@style/Theme.CustomTv"
@@ -74,17 +80,6 @@
             android:name=".presentation.service.ParsingService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-
-        <!-- Parsing Progress Receiver -->
-        <receiver
-            android:name=".presentation.service.ParsingProgressReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="com.nedhuo.customtv.ACTION_PARSING_PROGRESS" />
-                <action android:name="com.nedhuo.customtv.ACTION_PARSING_SUCCESS" />
-                <action android:name="com.nedhuo.customtv.ACTION_PARSING_FAILED" />
-            </intent-filter>
-        </receiver>
 
     </application>
 

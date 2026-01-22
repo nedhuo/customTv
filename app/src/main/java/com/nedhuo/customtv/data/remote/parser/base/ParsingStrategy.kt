@@ -10,7 +10,11 @@ sealed class ParsingResult {
     /**
      * 配置源解析结果（包含多个视频源）
      */
-    data class Config(val sources: List<VideoSource>) : ParsingResult()
+    data class Config(
+        val sources: List<VideoSource>,
+        val spider: String? = null,
+        val wallpaper: String? = null
+    ) : ParsingResult()
 
     /**
      * 内容解析结果（包含视频列表、分类等）

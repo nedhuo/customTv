@@ -4,16 +4,13 @@ import androidx.room.*
 import com.nedhuo.customtv.data.local.entity.*
 import kotlinx.coroutines.flow.Flow
 
-/**
- * 视频 DAO 接口
- */
 @Dao
 interface VideoDao {
-    @Query("SELECT * FROM videos ORDER BY createdAt DESC")
-    fun getAllVideos(): Flow<List<VideoEntity>>
+    @Query("SELECT * FROM videos WHERE tvBoxSourceId = :tvBoxSourceId AND siteId = :siteId ORDER BY createdAt DESC")
+    fun getVideosBySite(tvBoxSourceId: String, siteId: String): Flow<List<VideoEntity>>
 
-    @Query("SELECT * FROM videos WHERE category = :category ORDER BY createdAt DESC")
-    fun getVideosByCategory(category: String): Flow<List<VideoEntity>>
+    @Query("SELECT * FROM videos WHERE tvBoxSourceId = :tvBoxSourceId AND siteId = :siteId AND category = :category ORDER BY createdAt DESC")
+    fun getVideosByCategory(tvBoxSourceId: String, siteId: String, category: String): Flow<List<VideoEntity>>
 
     @Query("SELECT * FROM videos WHERE id = :id")
     suspend fun getVideoById(id: String): VideoEntity?
@@ -24,8 +21,8 @@ interface VideoDao {
     @Query("SELECT * FROM videos WHERE title LIKE '%' || :keyword || '%' ORDER BY createdAt DESC")
     fun searchVideos(keyword: String): Flow<List<VideoEntity>>
 
-    @Query("SELECT DISTINCT category FROM videos WHERE category IS NOT NULL ORDER BY category")
-    fun getAllCategories(): Flow<List<String>>
+    @Query("SELECT DISTINCT category FROM videos WHERE tvBoxSourceId = :tvBoxSourceId AND siteId = :siteId AND category IS NOT NULL ORDER BY category")
+    fun getAllCategories(tvBoxSourceId: String, siteId: String): Flow<List<String>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertVideo(video: VideoEntity)
@@ -45,49 +42,13 @@ interface VideoDao {
     @Query("DELETE FROM videos WHERE id = :id")
     suspend fun deleteVideoById(id: String)
 
-    @Query("DELETE FROM videos")
-    suspend fun deleteAllVideos()
-
     @Query("SELECT COUNT(*) FROM videos")
     suspend fun getVideoCount(): Int
 
-    @Query("DELETE FROM videos WHERE sourceUrl = :sourceUrl")
-    suspend fun deleteVideosBySourceUrl(sourceUrl: String)
+    @Query("DELETE FROM videos WHERE tvBoxSourceId = :tvBoxSourceId AND siteId = :siteId")
+    suspend fun deleteVideosBySite(tvBoxSourceId: String, siteId: String)
 }
 
-/**
- * 分类 DAO 接口
- */
-@Dao
-interface CategoryDao {
-    @Query("SELECT * FROM categories ORDER BY sortOrder ASC, name ASC")
-    fun getAllCategories(): Flow<List<CategoryEntity>>
-
-    @Query("SELECT * FROM categories WHERE id = :id")
-    suspend fun getCategoryById(id: String): CategoryEntity?
-
-    @Query("SELECT * FROM categories WHERE parentId IS NULL ORDER BY sortOrder ASC")
-    fun getRootCategories(): Flow<List<CategoryEntity>>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertCategory(category: CategoryEntity)
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertCategories(categories: List<CategoryEntity>)
-
-    @Update
-    suspend fun updateCategory(category: CategoryEntity)
-
-    @Delete
-    suspend fun deleteCategory(category: CategoryEntity)
-
-    @Query("DELETE FROM categories")
-    suspend fun deleteAllCategories()
-}
-
-/**
- * 下载任务 DAO 接口
- */
 @Dao
 interface DownloadDao {
     @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
@@ -133,9 +94,6 @@ interface DownloadDao {
     suspend fun deleteAllDownloads()
 }
 
-/**
- * 播放历史 DAO 接口
- */
 @Dao
 interface PlaybackHistoryDao {
     @Query("SELECT * FROM playback_history ORDER BY lastPlayedAt DESC")
@@ -169,98 +127,62 @@ interface PlaybackHistoryDao {
     suspend fun getHistoryCount(): Int
 }
 
-/**
- * 视频源 DAO 接口
- */
 @Dao
-interface VideoSourceDao {
-    @Query("SELECT * FROM video_sources ORDER BY priority ASC, name ASC")
-    fun getAllSources(): Flow<List<VideoSourceEntity>>
+interface TvBoxSourceDao {
+    @Query("SELECT * FROM tvbox_sources ORDER BY updatedAt DESC")
+    fun getAllSources(): Flow<List<TvBoxSourceEntity>>
 
-    @Query("SELECT * FROM video_sources WHERE isEnabled = 1 ORDER BY priority ASC, name ASC")
-    fun getEnabledSources(): Flow<List<VideoSourceEntity>>
+    @Query("SELECT * FROM tvbox_sources WHERE isCurrent = 1 LIMIT 1")
+    fun getCurrentSource(): Flow<TvBoxSourceEntity?>
 
-    @Query("SELECT * FROM video_sources WHERE id = :id")
-    suspend fun getSourceById(id: String): VideoSourceEntity?
-
-    @Query("SELECT * FROM video_sources WHERE isEnabled = 1 ORDER BY priority ASC LIMIT 1")
-    suspend fun getDefaultSource(): VideoSourceEntity?
+    @Query("SELECT * FROM tvbox_sources WHERE isCurrent = 1 LIMIT 1")
+    suspend fun getCurrentSourceSync(): TvBoxSourceEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertSource(source: VideoSourceEntity)
+    suspend fun insertSource(source: TvBoxSourceEntity)
 
-    @Update
-    suspend fun updateSource(source: VideoSourceEntity)
+    @Query("UPDATE tvbox_sources SET isCurrent = 0 WHERE id != :id")
+    suspend fun clearOtherCurrent(id: String)
 
-    @Query("UPDATE video_sources SET isEnabled = :enabled, updatedAt = :updatedAt WHERE id = :id")
-    suspend fun setSourceEnabled(id: String, enabled: Boolean, updatedAt: Long = System.currentTimeMillis())
+    @Query("UPDATE tvbox_sources SET isCurrent = 1 WHERE id = :id")
+    suspend fun setCurrent(id: String)
 
-    @Delete
-    suspend fun deleteSource(source: VideoSourceEntity)
+    @Query("UPDATE tvbox_sources SET currentSiteId = :siteId, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateCurrentSiteId(id: String, siteId: String?, updatedAt: Long = System.currentTimeMillis())
 
-    @Query("DELETE FROM video_sources WHERE id = :id")
-    suspend fun deleteSourceById(id: String)
+    @Query("UPDATE tvbox_sources SET spider = :spider, wallpaper = :wallpaper, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateConfigFields(id: String, spider: String?, wallpaper: String?, updatedAt: Long = System.currentTimeMillis())
+}
 
-    @Query("UPDATE video_sources SET parsingStatus = :status, updatedAt = :updatedAt WHERE id = :id")
-    suspend fun updateParsingStatus(id: String, status: String, updatedAt: Long = System.currentTimeMillis())
+@Dao
+interface SiteDao {
+    @Query("SELECT * FROM sites WHERE tvBoxSourceId = :tvBoxSourceId ORDER BY priority ASC, name ASC")
+    fun getAllSites(tvBoxSourceId: String): Flow<List<SiteEntity>>
 
-    @Query("""
-        UPDATE video_sources
-        SET parsingStatus = 'PARSING',
-            parseProgressStep = :step,
-            parseProgressValue = :progressValue,
-            parseProgressCurrent = :currentCount,
-            parseProgressTotal = :totalCount,
-            updatedAt = :updatedAt
-        WHERE id = :id
-    """)
-    suspend fun updateParsingProgress(
-        id: String,
-        step: String,
-        progressValue: Float,
-        currentCount: Int,
-        totalCount: Int,
-        updatedAt: Long = System.currentTimeMillis()
-    )
+    @Query("SELECT * FROM sites WHERE tvBoxSourceId = :tvBoxSourceId AND isEnabled = 1 ORDER BY priority ASC, name ASC")
+    fun getEnabledSites(tvBoxSourceId: String): Flow<List<SiteEntity>>
 
-    @Query("UPDATE video_sources SET videoCount = videoCount + :count WHERE id = :id")
-    suspend fun incrementVideoCount(id: String, count: Int)
+    @Query("SELECT * FROM sites WHERE id = :id")
+    suspend fun getSiteById(id: String): SiteEntity?
 
-    @Query("""
-        UPDATE video_sources
-        SET parsingStatus = :status,
-            lastParsedAt = :lastParsedAt,
-            videoCount = :videoCount,
-            parseProgressStep = NULL,
-            parseProgressValue = 0,
-            parseProgressCurrent = 0,
-            parseProgressTotal = 0,
-            updatedAt = :updatedAt
-        WHERE id = :id
-    """)
-    suspend fun markParsingSuccess(
-        id: String,
-        status: String,
-        lastParsedAt: Long,
-        videoCount: Int,
-        updatedAt: Long = System.currentTimeMillis()
-    )
+    @Query("SELECT * FROM sites WHERE id = :id")
+    fun getSiteByIdFlow(id: String): Flow<SiteEntity?>
 
-    @Query("""
-        UPDATE video_sources
-        SET parsingStatus = :status,
-            lastErrorMessage = :lastErrorMessage,
-            parseProgressStep = NULL,
-            parseProgressValue = 0,
-            parseProgressCurrent = 0,
-            parseProgressTotal = 0,
-            updatedAt = :updatedAt
-        WHERE id = :id
-    """)
-    suspend fun markParsingFailed(
-        id: String,
-        status: String,
-        lastErrorMessage: String,
-        updatedAt: Long = System.currentTimeMillis()
-    )
+    @Query("SELECT * FROM sites WHERE tvBoxSourceId = :tvBoxSourceId AND isEnabled = 1 ORDER BY priority ASC LIMIT 1")
+    suspend fun getDefaultSite(tvBoxSourceId: String): SiteEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSite(site: SiteEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSites(sites: List<SiteEntity>)
+
+    @Query("DELETE FROM sites WHERE tvBoxSourceId = :tvBoxSourceId")
+    suspend fun deleteSitesBySource(tvBoxSourceId: String)
+
+    @Query("UPDATE sites SET isEnabled = :enabled, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun setSiteEnabled(id: String, enabled: Boolean, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM sites WHERE id = :id")
+    suspend fun deleteSiteById(id: String)
 }

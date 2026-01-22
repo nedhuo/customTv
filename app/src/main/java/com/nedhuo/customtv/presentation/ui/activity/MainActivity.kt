@@ -31,7 +31,6 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         setupNavigation()
-        setupFab()
         observeState()
     }
 
@@ -57,12 +56,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun setupFab() {
-        binding.fabAddSource.setOnClickListener {
-            showAddSourceDialog()
-        }
-    }
-
     private fun observeState() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -85,11 +78,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-    }
-
-    private fun showAddSourceDialog() {
-        // TODO: Implement add source dialog
-        Snackbar.make(binding.root, "Add source feature coming soon", Snackbar.LENGTH_SHORT).show()
     }
 
     private fun showError(message: String) {

@@ -10,13 +10,10 @@ import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.snackbar.Snackbar
-import com.nedhuo.customtv.R
 import com.nedhuo.customtv.databinding.DialogAddSourceBinding
 import com.nedhuo.customtv.databinding.FragmentSettingsBinding
 import com.nedhuo.customtv.domain.model.VideoSource
-import com.nedhuo.customtv.presentation.adapter.VideoSourceAdapter
 import com.nedhuo.customtv.presentation.ui.activity.DatabaseViewerActivity
 import com.nedhuo.customtv.presentation.viewmodel.AddSourceEvent
 import com.nedhuo.customtv.presentation.viewmodel.VideoSourceViewModel
@@ -33,7 +30,6 @@ class SettingsFragment : Fragment() {
     private val binding get() = _binding!!
 
     private val viewModel: VideoSourceViewModel by viewModels()
-    private lateinit var sourceAdapter: VideoSourceAdapter
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -58,36 +54,12 @@ class SettingsFragment : Fragment() {
     }
 
     private fun setupVideoSources() {
-        sourceAdapter = VideoSourceAdapter(
-            onSourceEnabledChanged = { source, enabled ->
-                viewModel.setSourceEnabled(source, enabled)
-            },
-            onSourceDeleted = { source ->
-                showDeleteConfirmation(source)
-            },
-            onSourceParsed = { source ->
-                viewModel.parseSource(source)
-            }
-        )
-
-        binding.sourcesRecyclerView.apply {
-            layoutManager = LinearLayoutManager(requireContext())
-            adapter = sourceAdapter
-            setHasFixedSize(false)
-        }
-
         binding.btnAddSource.setOnClickListener {
             showAddSourceDialog()
         }
 
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch {
-                    viewModel.sources.collect { sources ->
-                        sourceAdapter.submitList(sources)
-                    }
-                }
-
                 launch {
                     viewModel.addSourceEvent.collect { event ->
                         handleAddSourceEvent(event)
@@ -160,17 +132,6 @@ class SettingsFragment : Fragment() {
                 } else {
                     viewModel.addSource(name, url)
                 }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun showDeleteConfirmation(source: VideoSource) {
-        AlertDialog.Builder(requireContext())
-            .setTitle("Delete Source")
-            .setMessage("Are you sure you want to delete '${source.name}'?")
-            .setPositiveButton("Delete") { _, _ ->
-                viewModel.deleteSource(source)
             }
             .setNegativeButton("Cancel", null)
             .show()

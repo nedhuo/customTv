@@ -16,6 +16,7 @@ interface VideoRepository {
     suspend fun saveVideo(video: Video)
     suspend fun deleteVideo(id: String)
     fun getAllCategories(): Flow<List<VideoCategory>>
+    suspend fun fetchVideosForCurrentSource(page: Int = 1): ParseResult?
 }
 
 /**
@@ -31,10 +32,8 @@ interface VideoSourceRepository {
     suspend fun deleteSource(id: String)
     suspend fun setSourceEnabled(id: String, enabled: Boolean)
     suspend fun hasSources(): Boolean
-
-    suspend fun updateParsingStatus(id: String, status: ParsingStatus)
-    suspend fun updateParsingProgress(id: String, progress: ParseProgress)
-    suspend fun incrementVideoCount(id: String, count: Int = 1)
-    suspend fun markParsingSuccess(id: String, videoCount: Int)
-    suspend fun markParsingFailed(id: String, errorMessage: String)
+    
+    fun getCurrentSource(): Flow<VideoSource?>
+    suspend fun updateCurrentSource(id: String)
+    suspend fun updateTvBoxConfig(spider: String?, wallpaper: String?, jsonConfigUrl: String?)
 }
