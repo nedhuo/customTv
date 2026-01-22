@@ -106,9 +106,12 @@ class HomeFragment : Fragment() {
         val checkedItem = sources.indexOfFirst { it.id == currentSource?.id }.takeIf { it != -1 } ?: 0
         
         com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
-            .setTitle("切换视频源")
+            .setTitle("选择站点")
+            .setMessage("选择要使用的站点，切换后会自动解析站点数据")
             .setSingleChoiceItems(sourceNames, checkedItem) { dialog, which ->
-                viewModel.switchSource(sources[which])
+                val selectedSource = sources[which]
+                // 切换站点，会自动解析站点数据
+                viewModel.switchSource(selectedSource)
                 dialog.dismiss()
             }
             .setNegativeButton("取消", null)

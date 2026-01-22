@@ -54,18 +54,62 @@ class SettingsFragment : Fragment() {
     }
 
     private fun setupVideoSources() {
-        binding.btnAddSource.setOnClickListener {
-            showAddSourceDialog()
-        }
-
+        // 显示当前选中的站点
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    viewModel.defaultSource.collect { source ->
+                        binding.currentSourceName.text = source?.name ?: "未选择"
+                    }
+                }
                 launch {
                     viewModel.addSourceEvent.collect { event ->
                         handleAddSourceEvent(event)
                     }
                 }
             }
+        }
+
+        // 切换站点按钮
+        binding.btnSwitchSource.setOnClickListener {
+            showSourceSelectionDialog()
+        }
+
+        // 添加配置源按钮
+        binding.btnAddSource.setOnClickListener {
+            showAddSourceDialog()
+        }
+    }
+
+    /**
+     * 显示站点选择对话框
+     */
+    private fun showSourceSelectionDialog() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val sources = viewModel.sources.value
+            if (sources.isEmpty()) {
+                Snackbar.make(
+                    binding.root,
+                    "没有可用的站点，请先添加配置源",
+                    Snackbar.LENGTH_SHORT
+                ).show()
+                return@launch
+            }
+
+            val sourceNames = sources.map { it.name }.toTypedArray()
+            val currentSource = viewModel.defaultSource.value
+            val checkedItem = sources.indexOfFirst { it.id == currentSource?.id }.takeIf { it != -1 } ?: 0
+
+            AlertDialog.Builder(requireContext())
+                .setTitle("切换站点")
+                .setSingleChoiceItems(sourceNames, checkedItem) { dialog, which ->
+                    val selectedSource = sources[which]
+                    // 切换站点会更新当前源并触发解析
+                    viewModel.switchSource(selectedSource)
+                    dialog.dismiss()
+                }
+                .setNegativeButton("取消", null)
+                .show()
         }
     }
 

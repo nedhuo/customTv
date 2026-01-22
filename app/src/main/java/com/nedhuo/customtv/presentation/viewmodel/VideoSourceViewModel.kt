@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nedhuo.customtv.domain.model.VideoSource
+import com.nedhuo.customtv.domain.repository.VideoSourceRepository
 import com.nedhuo.customtv.domain.usecase.*
 import com.nedhuo.customtv.presentation.service.ParsingService
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -30,6 +31,7 @@ sealed class VideoSourceUiState {
 @HiltViewModel
 class VideoSourceViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val videoSourceRepository: VideoSourceRepository,
     private val getVideoSourcesUseCase: GetVideoSourcesUseCase,
     private val addVideoSourceUseCase: AddVideoSourceUseCase,
     private val updateVideoSourceUseCase: UpdateVideoSourceUseCase,
@@ -174,6 +176,27 @@ class VideoSourceViewModel @Inject constructor(
                     )
                 }
             )
+        }
+    }
+
+    /**
+     * 切换站点
+     * 切换完成后会自动解析站点数据
+     */
+    fun switchSource(source: VideoSource) {
+        viewModelScope.launch {
+            try {
+                // 1. 更新当前站点
+                videoSourceRepository.updateCurrentSource(source.id)
+                // 2. 更新UI状态
+                _defaultSource.value = source
+                // 3. 触发解析站点数据
+                parseSource(source)
+            } catch (e: Exception) {
+                _addSourceEvent.emit(
+                    AddSourceEvent.Error("切换站点失败: ${e.message}")
+                )
+            }
         }
     }
 
