@@ -36,4 +36,10 @@ interface VideoSourceRepository {
     fun getCurrentSource(): Flow<VideoSource?>
     suspend fun updateCurrentSource(id: String)
     suspend fun updateTvBoxConfig(spider: String?, wallpaper: String?, jsonConfigUrl: String?)
+    
+    /**
+     * 清理垃圾数据
+     * 删除无效的站点和TvBoxSource数据
+     */
+    suspend fun cleanupInvalidData()
 }

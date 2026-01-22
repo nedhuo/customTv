@@ -183,10 +183,8 @@ abstract class CustomTvDatabase : RoomDatabase() {
                     FROM `app_config`
                     WHERE `id` = 1
                 """)
-                database.execSQL("""
-                    INSERT OR IGNORE INTO `tvbox_sources` (`id`, `name`, `configUrl`, `spider`, `wallpaper`, `currentSiteId`, `isCurrent`, `createdAt`, `updatedAt`)
-                    VALUES ('default', '默认接口源', '', NULL, NULL, NULL, 1, $currentTime, $currentTime)
-                """)
+                // 不再创建id为'default'的垃圾数据
+                // TvBoxSource应该通过解析配置源来创建，而不是手动创建空数据
 
                 database.execSQL("""
                     INSERT OR REPLACE INTO `sites` (

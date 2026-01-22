@@ -17,10 +17,51 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Video Sources"
+            android:text="视频源管理"
             android:textSize="14sp"
             android:textColor="?attr/colorPrimary"
             android:textStyle="bold" />
+
+        <!-- Current Source Display -->
+        <LinearLayout
+            android:id="@+id/current_source_section"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:padding="16dp"
+            android:gravity="center_vertical">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="当前站点"
+                    android:textSize="16sp" />
+
+                <TextView
+                    android:id="@+id/current_source_name"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textSize="14sp"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:text="未选择"
+                    tools:text="示例站点" />
+
+            </LinearLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_switch_source"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="切换"
+                style="@style/Widget.Material3.Button.TextButton" />
+
+        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/video_sources_section"
@@ -34,7 +75,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:text="Add Video Source"
+                android:text="添加配置源"
                 app:icon="@android:drawable/ic_input_add"
                 style="@style/Widget.Material3.Button.TonalButton" />
 

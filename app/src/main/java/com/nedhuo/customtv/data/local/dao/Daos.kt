@@ -152,6 +152,19 @@ interface TvBoxSourceDao {
 
     @Query("UPDATE tvbox_sources SET spider = :spider, wallpaper = :wallpaper, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateConfigFields(id: String, spider: String?, wallpaper: String?, updatedAt: Long = System.currentTimeMillis())
+    
+    /**
+     * 删除指定的TvBoxSource
+     */
+    @Query("DELETE FROM tvbox_sources WHERE id = :id")
+    suspend fun deleteSourceById(id: String)
+    
+    /**
+     * 清理垃圾TvBoxSource数据
+     * 删除id为"default"且configUrl为空或无效的垃圾数据
+     */
+    @Query("DELETE FROM tvbox_sources WHERE id = 'default' AND (configUrl IS NULL OR configUrl = '')")
+    suspend fun cleanupInvalidTvBoxSources()
 }
 
 @Dao
@@ -185,4 +198,11 @@ interface SiteDao {
 
     @Query("DELETE FROM sites WHERE id = :id")
     suspend fun deleteSiteById(id: String)
+    
+    /**
+     * 清理垃圾站点数据
+     * 删除id为"meowtv_default"或"default_site"的测试数据
+     */
+    @Query("DELETE FROM sites WHERE id IN ('meowtv_default', 'default_site')")
+    suspend fun cleanupInvalidSites()
 }

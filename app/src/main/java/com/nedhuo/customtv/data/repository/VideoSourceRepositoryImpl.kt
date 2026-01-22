@@ -83,13 +83,21 @@ class VideoSourceRepositoryImpl @Inject constructor(
     
     override suspend fun updateCurrentSource(id: String) {
         val currentSource = tvBoxSourceDao.getCurrentSourceSync()
-        val tvBoxSourceId = currentSource?.id ?: "default"
-        ensureCurrentTvBoxSourceExists(tvBoxSourceId)
+        if (currentSource == null) {
+            // 如果没有当前TvBoxSource，不应该创建垃圾数据
+            // 应该先初始化TvBoxSource（通过解析配置源）
+            throw IllegalStateException("没有可用的TvBox配置源，请先添加配置源")
+        }
+        val tvBoxSourceId = currentSource.id
         tvBoxSourceDao.updateCurrentSiteId(tvBoxSourceId, id)
     }
 
     override suspend fun updateTvBoxConfig(spider: String?, wallpaper: String?, jsonConfigUrl: String?) {
-        val sourceId = jsonConfigUrl ?: "default"
+        if (jsonConfigUrl.isNullOrBlank()) {
+            // 如果jsonConfigUrl为空，不应该创建垃圾数据
+            throw IllegalArgumentException("配置源URL不能为空")
+        }
+        val sourceId = jsonConfigUrl
         ensureCurrentTvBoxSourceExists(sourceId)
         tvBoxSourceDao.clearOtherCurrent(sourceId)
         tvBoxSourceDao.setCurrent(sourceId)
@@ -99,10 +107,18 @@ class VideoSourceRepositoryImpl @Inject constructor(
     private suspend fun ensureCurrentTvBoxSourceExists(sourceId: String) {
         val current = tvBoxSourceDao.getCurrentSourceSync()
         if (current?.id == sourceId) return
+        
+        // 如果sourceId是"default"且configUrl为空，不应该创建垃圾数据
+        // 只有在解析配置源时才会创建TvBoxSource，此时sourceId应该是配置源URL
+        if (sourceId == "default") {
+            throw IllegalStateException("不能创建id为'default'的TvBoxSource，请先解析配置源")
+        }
+        
+        // 只有在解析配置源时才会调用此方法，此时sourceId应该是有效的配置源URL
         val newSource = TvBoxSourceEntity(
             id = sourceId,
-            name = "默认接口源",
-            configUrl = if (sourceId == "default") "" else sourceId,
+            name = "接口源",
+            configUrl = sourceId, // configUrl应该是有效的URL，不能为空
             spider = null,
             wallpaper = null,
             currentSiteId = null,

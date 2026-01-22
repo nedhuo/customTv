@@ -216,18 +216,11 @@ class InitializeDefaultSourceUseCase @Inject constructor(
                     Result.failure(Exception("Config parsed but no default site found"))
                 }
             } else {
-                // 如果解析失败，创建一个默认的站点作为后备方案
-                // 这种情况通常发生在配置源URL返回的不是标准TVBox配置格式
-                val defaultSource = VideoSource(
-                    id = "default_site",
-                    tvBoxSourceId = "default",
-                    name = "默认站点",
-                    baseUrl = url,
-                    isEnabled = true,
-                    priority = 0
+                // 如果解析失败，不应该创建垃圾数据
+                // 返回错误，让用户知道配置源解析失败
+                Result.failure(
+                    Exception("配置源解析失败：URL返回的不是标准TVBox配置格式。请检查URL是否正确。")
                 )
-                repository.addSource(defaultSource)
-                Result.success(defaultSource)
             }
         } catch (e: Exception) {
             Result.failure(e)
