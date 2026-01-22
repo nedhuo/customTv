@@ -5,8 +5,16 @@ package com.nedhuo.customtv.domain.constant
  */
 object Constants {
     /**
-     * 默认视频源 URL
+     * 默认TvBox数据源配置URL
+     * 首次进入应用时会自动加载此配置源
      */
+    const val DEFAULT_TVBOX_CONFIG_URL: String = "http://www.meowtv.vip"
+
+    /**
+     * 默认视频源 URL（已废弃，使用 DEFAULT_TVBOX_CONFIG_URL）
+     * @deprecated 使用 DEFAULT_TVBOX_CONFIG_URL 代替
+     */
+    @Deprecated("使用 DEFAULT_TVBOX_CONFIG_URL 代替")
     const val DEFAULT_SOURCE_URL: String = "http://www.meowtv.vip/"
 
     /**

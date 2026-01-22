@@ -1,5 +1,6 @@
 package com.nedhuo.customtv.domain.usecase
 
+import com.nedhuo.customtv.domain.constant.Constants
 import com.nedhuo.customtv.domain.model.VideoSource
 import com.nedhuo.customtv.domain.repository.VideoRepository
 import com.nedhuo.customtv.domain.repository.VideoSourceRepository
@@ -178,7 +179,13 @@ class HasVideoSourcesUseCase @Inject constructor(
 }
 
 /**
- * Use case for initializing default video source
+ * 初始化默认TvBox数据源的用例
+ * 
+ * 功能：
+ * 1. 检查是否已存在默认源，如果存在则直接返回
+ * 2. 如果不存在，加载 Constants.DEFAULT_TVBOX_CONFIG_URL 配置源
+ * 3. 解析配置源，保存TvBoxSource和站点列表到数据库
+ * 4. 自动解析第一个站点的数据
  */
 class InitializeDefaultSourceUseCase @Inject constructor(
     private val repository: VideoSourceRepository,
@@ -186,31 +193,35 @@ class InitializeDefaultSourceUseCase @Inject constructor(
 ) {
     suspend operator fun invoke(): Result<VideoSource> {
         return try {
-            // Check if default source already exists
+            // 检查是否已存在默认源
             val existingSource = repository.getDefaultSource()
             if (existingSource != null) {
                 return Result.success(existingSource)
             }
 
-            // Parse default MeowTV source
-            // This will parse the config, save it as a TvBoxSource, and populate sites
-            val url = "http://www.meowtv.vip"
+            // 解析默认TvBox数据源配置
+            // 使用 Constants.DEFAULT_TVBOX_CONFIG_URL 作为默认配置源URL
+            // 这会解析配置，保存为TvBoxSource，并填充站点列表
+            val url = Constants.DEFAULT_TVBOX_CONFIG_URL
             val result = videoRepository.parseVideoList(url)
 
             if (result != null && result.isConfig) {
                 // After parsing, the repository should have set the default source and site
                 val defaultSource = repository.getDefaultSource()
                 if (defaultSource != null) {
+                    // 首次初始化时，解析配置源后自动解析第一个站点的数据
+                    parseDefaultSiteData(defaultSource, videoRepository)
                     Result.success(defaultSource)
                 } else {
                     Result.failure(Exception("Config parsed but no default site found"))
                 }
             } else {
-                // Fallback: Add manually if parsing fails (though this might be just a single site)
+                // 如果解析失败，创建一个默认的站点作为后备方案
+                // 这种情况通常发生在配置源URL返回的不是标准TVBox配置格式
                 val defaultSource = VideoSource(
-                    id = "meowtv_default",
+                    id = "default_site",
                     tvBoxSourceId = "default",
-                    name = "MeowTV",
+                    name = "默认站点",
                     baseUrl = url,
                     isEnabled = true,
                     priority = 0
@@ -220,6 +231,33 @@ class InitializeDefaultSourceUseCase @Inject constructor(
             }
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+    
+    /**
+     * 解析默认站点的数据
+     * 根据站点配置类型使用相应的解析规则
+     */
+    private suspend fun parseDefaultSiteData(
+        site: VideoSource,
+        videoRepository: VideoRepository
+    ) {
+        try {
+            // 根据站点类型确定解析URL
+            // 优先使用 api 字段，如果没有则使用 baseUrl
+            val parseUrl = site.api ?: site.baseUrl
+            
+            if (parseUrl.isNotBlank()) {
+                // 调用解析接口，会根据站点类型自动选择合适的解析策略
+                videoRepository.parseVideoList(parseUrl, page = 1, sourceId = site.id)
+            }
+        } catch (e: Exception) {
+            // 解析失败不影响初始化流程，只记录日志
+            android.util.Log.e(
+                "InitializeDefaultSourceUseCase",
+                "解析默认站点数据失败: ${e.message}",
+                e
+            )
         }
     }
 }

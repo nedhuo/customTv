@@ -27,7 +27,9 @@ class CustomTvApplication : Application() {
     }
 
     /**
-     * 在首次启动时初始化默认视频源（MeowTV）
+     * 在首次启动时初始化默认TvBox数据源
+     * 会加载 Constants.DEFAULT_TVBOX_CONFIG_URL 配置源
+     * 解析配置后会自动解析第一个站点的数据
      */
     private fun initializeDefaultVideoSource() {
         applicationScope.launch {
