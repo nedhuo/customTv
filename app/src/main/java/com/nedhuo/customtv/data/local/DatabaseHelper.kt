@@ -50,31 +50,28 @@ class DatabaseHelper @Inject constructor(
      * 保存视频列表到数据库
      * 
      * 【操作流程】
-     * 1. 删除该站点下的旧视频（避免重复）
-     * 2. 批量插入新视频
+     * 1. 转换视频列表为数据库实体
+     * 2. 使用事务：删除旧视频 + 插入新视频（原子操作，只触发一次 Flow 更新）
      * 3. 输出保存结果和示例数据
+     * 
+     * 【防闪烁优化】
+     * 使用 @Transaction 注解的方法，将删除和插入合并为一个原子操作
+     * 这样数据库 Flow 只会在事务完成后触发一次更新，避免 UI 频繁刷新
      */
     suspend fun saveVideos(videos: List<Video>, tvBoxSourceId: String, siteId: String) {
         Log.d(TAG, "【保存视频】开始保存 ${videos.size} 个视频，TvBoxSource: $tvBoxSourceId, 站点: $siteId")
         
         try {
-            // 步骤1: 删除旧视频
-            Log.d(TAG, "【保存视频】删除旧视频")
-            videoDao.deleteVideosBySite(tvBoxSourceId, siteId)
-            Log.d(TAG, "【保存视频】旧视频已删除")
-            
-            // 步骤2: 转换并插入新视频
-            Log.d(TAG, "【保存视频】开始转换并插入视频实体")
+            // 步骤1: 转换为数据库实体
+            Log.d(TAG, "【保存视频】开始转换视频实体")
             val videoEntities = videos.map { it.toEntity(tvBoxSourceId, siteId) }
             
-            // 分批插入（每批100个）
-            val batchSize = 100
-            videoEntities.chunked(batchSize).forEachIndexed { index, batch ->
-                videoDao.insertVideos(batch)
-                Log.d(TAG, "【保存视频】已插入第 ${index + 1} 批，${batch.size} 个视频")
-            }
+            // 步骤2: 使用事务批量保存（删除旧数据 + 插入新数据作为原子操作）
+            // 这样只会触发一次 Flow 更新，避免 UI 闪烁
+            Log.d(TAG, "【保存视频】使用事务批量保存，避免 UI 闪烁")
+            videoDao.replaceVideosForSite(tvBoxSourceId, siteId, videoEntities)
             
-            Log.i(TAG, "【保存视频】完成，共保存 ${videoEntities.size} 个视频")
+            Log.i(TAG, "【保存视频】完成，共保存 ${videoEntities.size} 个视频（事务模式，单次更新）")
             
             // 输出前5个视频的示例数据
             videoEntities.take(5).forEachIndexed { index, entity ->

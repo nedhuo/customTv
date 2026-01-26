@@ -13,12 +13,13 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.chip.Chip
 import com.nedhuo.customtv.R
 import com.nedhuo.customtv.databinding.FragmentHomeBinding
 import com.nedhuo.customtv.domain.constant.Constants
-import com.nedhuo.customtv.domain.constant.Constants.DEFAULT_SOURCE_URL
 import com.nedhuo.customtv.domain.constant.Constants.GRID_COLUMN_COUNT
+import com.nedhuo.customtv.domain.constant.Constants.LOAD_MORE_THRESHOLD
 import com.nedhuo.customtv.domain.model.Video
 import com.nedhuo.customtv.domain.model.VideoCategory
 import com.nedhuo.customtv.presentation.adapter.VideoAdapter
@@ -73,10 +74,33 @@ class HomeFragment : Fragment() {
 
     private fun setupRecyclerView() {
         videoAdapter = VideoAdapter { video -> navigateToDetail(video) }
+        val gridLayoutManager = GridLayoutManager(requireContext(), GRID_COLUMN_COUNT)
+        
         binding.recyclerView.apply {
-            layoutManager = GridLayoutManager(requireContext(), GRID_COLUMN_COUNT)
+            layoutManager = gridLayoutManager
             adapter = videoAdapter
             setHasFixedSize(true)
+            
+            // 添加滚动监听，实现无限滚动
+            addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                    super.onScrolled(recyclerView, dx, dy)
+                    
+                    // 只有向下滚动时才检查
+                    if (dy <= 0) return
+                    
+                    val totalItemCount = gridLayoutManager.itemCount
+                    val lastVisibleItemPosition = gridLayoutManager.findLastVisibleItemPosition()
+                    
+                    // 当距离底部还有 LOAD_MORE_THRESHOLD 条时，触发加载更多
+                    if (totalItemCount - lastVisibleItemPosition <= LOAD_MORE_THRESHOLD) {
+                        if (viewModel.canLoadMore()) {
+                            Log.d("HomeFragment", "【无限滚动】触发加载更多，当前位置: $lastVisibleItemPosition, 总数: $totalItemCount")
+                            viewModel.loadMoreVideos()
+                        }
+                    }
+                }
+            })
         }
     }
 
@@ -251,10 +275,45 @@ class HomeFragment : Fragment() {
         binding.progressBar.isVisible = false
         binding.recyclerView.isVisible = state.videos.isNotEmpty()
         binding.emptyView.isVisible = state.videos.isEmpty()
-        Log.d("HomeFragment", "【显示成功】RecyclerView可见: ${binding.recyclerView.isVisible}, 空视图可见: ${binding.emptyView.isVisible}")
+        
+        // 显示/隐藏底部加载指示器
+        binding.loadMoreProgress.isVisible = state.isLoadingMore
+        
+        Log.d("HomeFragment", "【显示成功】视频数量: ${state.videos.size}, 页码: ${state.currentPage}, 加载更多: ${state.isLoadingMore}, 还有更多: ${state.hasMoreData}")
+        
+        // 更新视频列表
         videoAdapter.submitList(state.videos)
-        Log.d("HomeFragment", "【显示成功】已提交 ${state.videos.size} 个视频到适配器")
-        updateCategories(state.categories)
+        
+        // 更新分类（只在首页或分类变化时）
+        if (state.categories.isNotEmpty()) {
+            updateCategories(state.categories)
+        }
+        
+        // 显示分页信息提示
+        updatePaginationInfo(state)
+    }
+    
+    /**
+     * 更新分页信息提示
+     */
+    private fun updatePaginationInfo(state: VideoListUiState.Success) {
+        val videoCount = state.videos.size
+        val maxCount = Constants.HOME_MAX_VIDEO_COUNT
+        
+        val infoText = when {
+            !state.hasMoreData && videoCount >= maxCount -> 
+                "已显示 $videoCount 条（已达上限）"
+            !state.hasMoreData -> 
+                "已显示全部 $videoCount 条"
+            state.isLoadingMore -> 
+                "正在加载更多..."
+            else -> 
+                "已加载 $videoCount 条，上滑加载更多"
+        }
+        
+        // 如果布局中有分页信息 TextView，更新它（可选）
+        // binding.paginationInfo?.text = infoText
+        Log.d("HomeFragment", "【分页信息】$infoText")
     }
 
     private fun showError(state: VideoListUiState.Error) {

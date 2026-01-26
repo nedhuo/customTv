@@ -28,9 +28,19 @@ object Constants {
     const val DEFAULT_CATEGORY_LIMIT: Int = 10
 
     /**
-     * 默认分页大小
+     * 默认分页大小（每次加载的视频数量）
      */
     const val DEFAULT_PAGE_SIZE: Int = 20
+
+    /**
+     * 首页最大显示数量（推荐列表限制）
+     */
+    const val HOME_MAX_VIDEO_COUNT: Int = 100
+
+    /**
+     * 触发加载更多的阈值（距离底部还有多少条时开始加载）
+     */
+    const val LOAD_MORE_THRESHOLD: Int = 5
 
     /**
      * 网格布局列数

@@ -2,6 +2,7 @@ package com.nedhuo.customtv.presentation.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nedhuo.customtv.domain.constant.Constants
 import com.nedhuo.customtv.domain.model.*
 import com.nedhuo.customtv.domain.repository.VideoRepository
 import com.nedhuo.customtv.domain.repository.VideoSourceRepository
@@ -18,6 +19,13 @@ import javax.inject.Inject
 
 /**
  * UI State for video list screen
+ * 
+ * 【分页加载状态说明】
+ * - Idle: 初始状态，等待加载
+ * - Loading: 首次加载中（显示全屏 Loading）
+ * - Success: 加载成功，包含分页信息
+ * - LoadingMore: 正在加载更多（底部显示加载指示器）
+ * - Error: 加载失败
  */
 sealed class VideoListUiState {
     data object Idle : VideoListUiState()
@@ -25,7 +33,10 @@ sealed class VideoListUiState {
     data class Success(
         val videos: List<Video>,
         val categories: List<VideoCategory>,
-        val pageInfo: PageInfo?
+        val pageInfo: PageInfo?,
+        val isLoadingMore: Boolean = false,  // 是否正在加载更多
+        val hasMoreData: Boolean = true,     // 是否还有更多数据
+        val currentPage: Int = 1             // 当前页码
     ) : VideoListUiState()
     data class Error(val message: String) : VideoListUiState()
 }
@@ -120,6 +131,9 @@ class VideoListViewModel @Inject constructor(
 
     private var currentPage = 1
     private var isParsing = false // 防止重复解析的标志
+    private var isObservingDatabase = false // 是否正在监听数据库（解析时暂停监听）
+    private var isLoadingMore = false // 是否正在加载更多（防止重复加载）
+    private var hasMoreData = true // 是否还有更多数据
 
     init {
         // 初始化时加载分类列表
@@ -183,11 +197,24 @@ class VideoListViewModel @Inject constructor(
      * 【响应式更新】
      * - 当数据库videos表变化时，自动更新UI
      * - 当站点切换时，自动切换数据源
+     * 
+     * 【防闪烁机制】
+     * - 当正在解析时（isParsing=true），跳过数据库更新，避免UI闪烁
+     * - 解析完成后统一更新UI
      */
     private fun loadVideosFromDatabase() {
+        // 标记开始监听数据库
+        isObservingDatabase = true
+        
         viewModelScope.launch {
             android.util.Log.d("VideoListViewModel", "【数据库加载】开始从数据库加载视频")
             videoRepository.getAllVideos().collect { videos ->
+                // 【防闪烁】如果正在解析，跳过数据库更新，避免UI闪烁
+                if (isParsing) {
+                    android.util.Log.d("VideoListViewModel", "【数据库加载】正在解析中，跳过本次更新，避免UI闪烁")
+                    return@collect
+                }
+                
                 android.util.Log.d("VideoListViewModel", "【数据库加载】从数据库获取到 ${videos.size} 个视频")
                 val currentState = _uiState.value
                 val categories = (currentState as? VideoListUiState.Success)?.categories ?: emptyList()
@@ -204,13 +231,13 @@ class VideoListViewModel @Inject constructor(
                     // 数据库中没有数据，可能是首次进入或站点未解析
                     android.util.Log.w("VideoListViewModel", "【数据库加载】数据库没有数据，检查是否需要解析")
                     // 检查是否需要解析当前站点（避免在解析过程中重复触发）
-                    val currentSource = currentSource.value
-                    if (currentSource != null && !isParsing && currentState !is VideoListUiState.Loading) {
+                    val source = currentSource.value
+                    if (source != null && !isParsing && currentState !is VideoListUiState.Loading) {
                         // 自动解析当前站点数据
                         android.util.Log.d("VideoListViewModel", "【数据库加载】条件满足，开始自动解析站点数据")
                         parseCurrentSiteData()
                     } else {
-                        android.util.Log.d("VideoListViewModel", "【数据库加载】条件不满足，显示空闲状态。currentSource: ${currentSource != null}, isParsing: $isParsing, currentState: ${currentState.javaClass.simpleName}")
+                        android.util.Log.d("VideoListViewModel", "【数据库加载】条件不满足，显示空闲状态。currentSource: ${source != null}, isParsing: $isParsing, currentState: ${currentState.javaClass.simpleName}")
                         _uiState.value = VideoListUiState.Idle
                     }
                 }
@@ -327,6 +354,9 @@ class VideoListViewModel @Inject constructor(
             return
         }
         
+        // 重置分页状态
+        resetPaginationState()
+        
         viewModelScope.launch {
             try {
                 // 步骤1: 更新数据库中的当前站点ID
@@ -348,6 +378,17 @@ class VideoListViewModel @Inject constructor(
                 _uiState.value = VideoListUiState.Error("切换站点失败: ${e.message}")
             }
         }
+    }
+    
+    /**
+     * 重置分页状态
+     * 在切换站点或刷新时调用
+     */
+    private fun resetPaginationState() {
+        currentPage = 1
+        hasMoreData = true
+        isLoadingMore = false
+        android.util.Log.d(TAG, "【分页状态】已重置")
     }
     
     /**
@@ -499,6 +540,9 @@ class VideoListViewModel @Inject constructor(
      * Refresh videos based on current context
      */
     fun refresh() {
+        // 重置分页状态
+        resetPaginationState()
+        
         val query = _searchQuery.value
         if (query.isNotBlank()) {
             searchVideos(query)
@@ -536,18 +580,133 @@ class VideoListViewModel @Inject constructor(
     
     private fun handleParseResult(result: ParseResult, page: Int) {
         val currentState = _uiState.value
+        val existingVideos = (currentState as? VideoListUiState.Success)?.videos.orEmpty()
+        val existingCategories = (currentState as? VideoListUiState.Success)?.categories.orEmpty()
+        
+        // 合并视频列表
         val newVideos = if (page == 1) {
-            result.videos
+            // 首页：限制最大数量
+            result.videos.take(Constants.HOME_MAX_VIDEO_COUNT)
         } else {
-            val existingVideos = (currentState as? VideoListUiState.Success)?.videos.orEmpty()
-            existingVideos + result.videos
+            // 加载更多：合并列表，限制最大数量
+            val merged = existingVideos + result.videos
+            merged.take(Constants.HOME_MAX_VIDEO_COUNT)
         }
+        
+        // 判断是否还有更多数据
+        val pageInfo = result.pageInfo
+        val reachedMaxLimit = newVideos.size >= Constants.HOME_MAX_VIDEO_COUNT
+        val noMoreFromApi = pageInfo != null && !pageInfo.hasNextPage
+        val noNewData = result.videos.isEmpty()
+        hasMoreData = !reachedMaxLimit && !noMoreFromApi && !noNewData
+        
+        // 使用新分类（首页）或保留原分类（加载更多）
+        val categories = if (page == 1 && result.categories.isNotEmpty()) {
+            result.categories
+        } else {
+            existingCategories.ifEmpty { result.categories }
+        }
+
+        android.util.Log.d(TAG, "【分页处理】页码: $page, 本次获取: ${result.videos.size}, 总数: ${newVideos.size}, 还有更多: $hasMoreData")
 
         _uiState.value = VideoListUiState.Success(
             videos = newVideos,
-            categories = result.categories,
-            pageInfo = result.pageInfo
+            categories = categories,
+            pageInfo = pageInfo,
+            isLoadingMore = false,
+            hasMoreData = hasMoreData,
+            currentPage = page
         )
         currentPage = page
+        isLoadingMore = false
+    }
+    
+    /**
+     * 加载更多视频（分页加载）
+     * 
+     * 【调用场景】
+     * - HomeFragment 检测到滚动到底部时调用
+     * 
+     * 【工作流程】
+     * 1. 检查是否可以加载更多（不在加载中、有更多数据、当前站点存在）
+     * 2. 更新 UI 状态为加载更多中
+     * 3. 请求下一页数据
+     * 4. 合并到现有列表
+     * 
+     * 【限制条件】
+     * - 正在加载中时不重复加载
+     * - 没有更多数据时不加载
+     * - 达到首页最大数量限制时不加载
+     */
+    fun loadMoreVideos() {
+        // 检查是否可以加载更多
+        val currentState = _uiState.value
+        if (currentState !is VideoListUiState.Success) {
+            android.util.Log.d(TAG, "【加载更多】当前状态不是 Success，跳过")
+            return
+        }
+        
+        if (isLoadingMore) {
+            android.util.Log.d(TAG, "【加载更多】正在加载中，跳过重复请求")
+            return
+        }
+        
+        if (!hasMoreData) {
+            android.util.Log.d(TAG, "【加载更多】没有更多数据，跳过")
+            return
+        }
+        
+        if (currentState.videos.size >= Constants.HOME_MAX_VIDEO_COUNT) {
+            android.util.Log.d(TAG, "【加载更多】已达到首页最大数量限制 ${Constants.HOME_MAX_VIDEO_COUNT}，跳过")
+            hasMoreData = false
+            _uiState.value = currentState.copy(hasMoreData = false)
+            return
+        }
+        
+        val source = currentSource.value
+        if (source == null) {
+            android.util.Log.w(TAG, "【加载更多】当前没有站点，跳过")
+            return
+        }
+        
+        // 设置加载更多状态
+        isLoadingMore = true
+        val nextPage = currentPage + 1
+        android.util.Log.d(TAG, "【加载更多】开始加载第 $nextPage 页")
+        
+        // 更新 UI 状态，显示加载更多指示器
+        _uiState.value = currentState.copy(isLoadingMore = true)
+        
+        viewModelScope.launch {
+            try {
+                val parseUrl = source.api ?: source.baseUrl
+                val result = videoRepository.parseVideoList(parseUrl, page = nextPage, sourceId = source.id)
+                
+                if (result != null) {
+                    android.util.Log.i(TAG, "【加载更多】成功获取 ${result.videos.size} 个视频")
+                    handleParseResult(result, nextPage)
+                } else {
+                    android.util.Log.w(TAG, "【加载更多】返回 null，可能没有更多数据")
+                    hasMoreData = false
+                    isLoadingMore = false
+                    _uiState.value = currentState.copy(isLoadingMore = false, hasMoreData = false)
+                }
+            } catch (e: Exception) {
+                android.util.Log.e(TAG, "【加载更多】失败: ${e.message}")
+                isLoadingMore = false
+                _uiState.value = currentState.copy(isLoadingMore = false)
+            }
+        }
+    }
+    
+    /**
+     * 检查是否可以加载更多
+     */
+    fun canLoadMore(): Boolean {
+        val currentState = _uiState.value
+        return currentState is VideoListUiState.Success &&
+               !isLoadingMore &&
+               hasMoreData &&
+               currentState.videos.size < Constants.HOME_MAX_VIDEO_COUNT
     }
 }

@@ -30,6 +30,21 @@ interface VideoDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertVideos(videos: List<VideoEntity>)
 
+    /**
+     * 使用事务批量保存视频
+     * 删除旧数据 + 插入新数据作为一个原子操作，只触发一次 Flow 更新
+     * 避免批量插入时频繁触发 UI 刷新导致闪烁
+     */
+    @Transaction
+    suspend fun replaceVideosForSite(
+        tvBoxSourceId: String,
+        siteId: String,
+        videos: List<VideoEntity>
+    ) {
+        deleteVideosBySite(tvBoxSourceId, siteId)
+        insertVideos(videos)
+    }
+
     @Update
     suspend fun updateVideo(video: VideoEntity)
 
