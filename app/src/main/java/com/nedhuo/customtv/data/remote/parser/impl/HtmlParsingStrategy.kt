@@ -74,10 +74,36 @@ class HtmlParsingStrategy @Inject constructor(
      * - HtmlParser负责具体的HTML解析逻辑（如Jsoup解析）
      */
     override suspend fun parse(content: String, url: String): ParsingResult {
-        android.util.Log.d("HtmlParser", "【HTML解析】开始解析，URL: $url, 内容长度: ${content.length}")
+        android.util.Log.d("HtmlParser", "【HTML解析】开始解析，URL: $url, 内容长度: ${content.length} 字符")
+        
+        // 输出HTML内容预览（前500字符）
+        val contentPreview = content.take(500)
+        android.util.Log.d("HtmlParser", "【HTML内容预览】${contentPreview}...")
+        
         // HtmlParser 是同步的，这里直接调用
         val result = htmlParser.parseVideoList(content, url)
+        
+        // 输出解析结果示例数据
         android.util.Log.i("HtmlParser", "【HTML解析】解析完成，返回 ${result.videos.size} 个视频，${result.categories.size} 个分类")
+        
+        // 输出视频数据示例（前5个）
+        result.videos.take(5).forEachIndexed { index, video ->
+            android.util.Log.i("HtmlParser", "【解析后视频数据示例 ${index + 1}】ID: ${video.id}, 标题: ${video.title}, 分类: ${video.category}, URL: ${video.url}, 缩略图: ${video.thumbnailUrl?.take(50) ?: "null"}")
+        }
+        if (result.videos.size > 5) {
+            android.util.Log.d("HtmlParser", "【视频信息】... 还有 ${result.videos.size - 5} 个视频未显示")
+        }
+        
+        // 输出分类数据示例（前5个）
+        result.categories.take(5).forEachIndexed { index, category ->
+            android.util.Log.d("HtmlParser", "【解析后分类数据示例 ${index + 1}】ID: ${category.id}, 名称: ${category.name}, URL: ${category.url}")
+        }
+        
+        // 输出分页信息
+        result.pageInfo?.let { pageInfo ->
+            android.util.Log.d("HtmlParser", "【分页信息】当前页: ${pageInfo.currentPage}, 总页数: ${pageInfo.totalPages}, 总数: ${pageInfo.totalItems}, 有下一页: ${pageInfo.hasNextPage}, 有上一页: ${pageInfo.hasPreviousPage}")
+        } ?: android.util.Log.d("HtmlParser", "【分页信息】无分页信息")
+        
         return ParsingResult.Content(result)
     }
 }

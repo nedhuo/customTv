@@ -34,7 +34,7 @@ sealed class VideoListUiState {
  * 
  * 【核心职责】
  * 1. 管理视频列表的UI状态（加载中/成功/错误）
- * 2. 处理站点切换逻辑
+ * 2. 处理站点切换逻辑（切换站点，不是切换配置源）
  * 3. 处理视频解析和数据库加载
  * 4. 处理分类筛选和搜索
  * 
@@ -44,8 +44,12 @@ sealed class VideoListUiState {
  * 【关键状态】
  * - uiState: 视频列表UI状态（Idle/Loading/Success/Error）
  * - currentSource: 当前选中的站点（响应式，自动更新UI）
- * - availableSources: 所有可用站点列表（用于切换站点弹窗）
+ * - availableSitesForCurrentTvBoxSource: 当前配置源下的所有启用站点列表（用于切换站点弹窗）
  * - selectedCategory: 当前选中的分类（用于筛选）
+ * 
+ * 【概念区分】
+ * - 配置源（TvBoxSource）：从配置URL解析出来的接口源，包含多个站点
+ * - 站点（Site/VideoSource）：配置源下的具体站点，用于解析视频列表
  */
 @HiltViewModel
 class VideoListViewModel @Inject constructor(
@@ -85,10 +89,10 @@ class VideoListViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
         
     /**
-     * 数据库中所有站点列表（响应式Flow）
+     * 当前配置源下的所有启用站点列表（响应式Flow）
      * 
      * 【数据来源】
-     * VideoSourceRepository.getAllSources() → 从数据库sites表获取所有站点
+     * VideoSourceRepository.getEnabledSitesForCurrentTvBoxSource() → 从数据库sites表获取当前配置源下的启用站点
      * 
      * 【用途】
      * - HomeFragment切换站点弹窗显示站点列表
@@ -97,14 +101,16 @@ class VideoListViewModel @Inject constructor(
      * SharingStarted.WhileSubscribed(5000) - 有订阅者时才开始收集
      * 
      * 【初始值】
-     * emptyList() - 如果没有站点
+     * emptyList() - 如果没有站点或没有当前配置源
      * 
      * 【注意】
-     * - 包含所有站点，不区分TvBoxSource
-     * - 包含已禁用和已启用的站点
+     * - 只包含当前配置源（TvBoxSource）下的站点
+     * - 只包含已启用的站点
+     * - 当切换配置源时，此列表会自动更新
      */
-    val availableSources: StateFlow<List<VideoSource>> = videoSourceRepository.getAllSources()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val availableSitesForCurrentTvBoxSource: StateFlow<List<VideoSource>> = 
+        videoSourceRepository.getEnabledSitesForCurrentTvBoxSource()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private var currentPage = 1
     private var isParsing = false // 防止重复解析的标志

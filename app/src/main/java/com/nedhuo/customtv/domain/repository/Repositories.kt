@@ -38,6 +38,18 @@ interface VideoSourceRepository {
     suspend fun updateTvBoxConfig(spider: String?, wallpaper: String?, jsonConfigUrl: String?)
     
     /**
+     * 获取当前配置源下的所有启用站点
+     * 
+     * 【用途】
+     * - HomeFragment切换站点弹窗显示站点列表
+     * 
+     * 【返回】
+     * - 当前配置源（TvBoxSource）下的所有启用站点
+     * - 如果没有当前配置源，返回空列表
+     */
+    fun getEnabledSitesForCurrentTvBoxSource(): Flow<List<VideoSource>>
+    
+    /**
      * 清理垃圾数据
      * 删除无效的站点和TvBoxSource数据
      */

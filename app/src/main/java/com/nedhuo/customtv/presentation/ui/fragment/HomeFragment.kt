@@ -1,6 +1,7 @@
 package com.nedhuo.customtv.presentation.ui.fragment
 
 import android.os.Bundle
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -49,15 +50,21 @@ class HomeFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        Log.d("HomeFragment", "【HomeFragment】onViewCreated 开始初始化")
         setupRecyclerView()
         setupSearch()
-        setupSourceSelector()
+        setupSiteSelector()
         setupSwipeRefresh()
         observeState()
+        Log.d("HomeFragment", "【HomeFragment】onViewCreated 初始化完成")
         // viewModel.loadVideos(DEFAULT_SOURCE_URL) // 移除硬编码加载，改由 currentSource 驱动
     }
 
-    private fun setupSourceSelector() {
+    /**
+     * 设置站点选择器按钮
+     * 点击后弹出站点选择对话框，用于切换当前配置源下的站点
+     */
+    private fun setupSiteSelector() {
         binding.btnSourceSelector.setOnClickListener {
             showSourceSelectionDialog()
         }
@@ -86,12 +93,20 @@ class HomeFragment : Fragment() {
         }
     }
     
+    /**
+     * 显示站点选择对话框
+     * 
+     * 【功能】
+     * - 显示当前配置源下的所有启用站点列表
+     * - 用户可以选择切换站点
+     * - 切换站点后会自动解析站点数据
+     */
     private fun showSourceSelectionDialog() {
-        val sources = viewModel.availableSources.value
-        if (sources.isEmpty()) {
+        val sites = viewModel.availableSitesForCurrentTvBoxSource.value
+        if (sites.isEmpty()) {
             com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
-                .setTitle("没有可用源")
-                .setMessage("请前往设置页面添加视频源")
+                .setTitle("没有可用站点")
+                .setMessage("当前配置源下没有启用的站点，请前往设置页面添加或启用站点")
                 .setPositiveButton("去设置") { dialog, _ ->
                     dialog.dismiss()
                     findNavController().navigate(R.id.settingsFragment)
@@ -101,17 +116,17 @@ class HomeFragment : Fragment() {
             return
         }
         
-        val sourceNames = sources.map { it.name }.toTypedArray()
-        val currentSource = viewModel.currentSource.value
-        val checkedItem = sources.indexOfFirst { it.id == currentSource?.id }.takeIf { it != -1 } ?: 0
+        val siteNames = sites.map { it.name }.toTypedArray()
+        val currentSite = viewModel.currentSource.value
+        val checkedItem = sites.indexOfFirst { it.id == currentSite?.id }.takeIf { it != -1 } ?: 0
         
         com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
-            .setTitle("选择站点")
+            .setTitle("切换站点")
             .setMessage("选择要使用的站点，切换后会自动解析站点数据")
-            .setSingleChoiceItems(sourceNames, checkedItem) { dialog, which ->
-                val selectedSource = sources[which]
+            .setSingleChoiceItems(siteNames, checkedItem) { dialog, which ->
+                val selectedSite = sites[which]
                 // 切换站点，会自动解析站点数据
-                viewModel.switchSource(selectedSource)
+                viewModel.switchSource(selectedSite)
                 dialog.dismiss()
             }
             .setNegativeButton("取消", null)
@@ -123,20 +138,37 @@ class HomeFragment : Fragment() {
     }
 
     private fun observeState() {
+        Log.d("HomeFragment", "【HomeFragment】开始观察 ViewModel 状态")
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch { viewModel.uiState.collect { state -> handleUiState(state) } }
-                launch { viewModel.selectedCategory.collect { category -> updateCategorySelection(category) } }
+                launch { 
+                    viewModel.uiState.collect { state -> 
+                        Log.d("HomeFragment", "【UI状态变化】${state.javaClass.simpleName}")
+                        handleUiState(state) 
+                    } 
+                }
+                launch { 
+                    viewModel.selectedCategory.collect { category -> 
+                        Log.d("HomeFragment", "【分类选择变化】${category?.name ?: "全部"}")
+                        updateCategorySelection(category) 
+                    } 
+                }
                 launch { 
                     viewModel.currentSource.collect { source -> 
+                        Log.d("HomeFragment", "【当前站点变化】${source?.name ?: "未选择站点"}, ID: ${source?.id ?: "null"}")
                         binding.btnSourceSelector.text = source?.name ?: "未选择站点"
                     } 
                 }
                 launch {
-                    viewModel.availableSources.collect { sources ->
-                        // 当可用源列表发生变化时，更新按钮状态
-                        if (sources.isNotEmpty()) {
+                    viewModel.availableSitesForCurrentTvBoxSource.collect { sites ->
+                        Log.d("HomeFragment", "【当前配置源下的启用站点列表变化】站点数量: ${sites.size}")
+                        // 当可用站点列表发生变化时，更新按钮状态
+                        if (sites.isNotEmpty()) {
                             binding.btnSourceSelector.isEnabled = true
+                            Log.d("HomeFragment", "【当前配置源下的启用站点列表】前3个站点: ${sites.take(3).joinToString(", ") { it.name }}")
+                        } else {
+                            Log.w("HomeFragment", "【当前配置源下的启用站点列表】没有可用站点")
+                            binding.btnSourceSelector.isEnabled = false
                         }
                     }
                 }
@@ -146,11 +178,28 @@ class HomeFragment : Fragment() {
 
     private fun handleUiState(state: VideoListUiState) {
         binding.swipeRefresh.isRefreshing = false
+        Log.d("HomeFragment", "【处理UI状态】${state.javaClass.simpleName}")
         when (state) {
-            is VideoListUiState.Loading -> showLoading()
-            is VideoListUiState.Success -> showSuccess(state)
-            is VideoListUiState.Error -> showError(state)
-            else -> hideAllViews()
+            is VideoListUiState.Loading -> {
+                Log.d("HomeFragment", "【UI状态】显示加载中")
+                showLoading()
+            }
+            is VideoListUiState.Success -> {
+                Log.i("HomeFragment", "【UI状态】显示成功，视频数量: ${state.videos.size}, 分类数量: ${state.categories.size}")
+                // 输出前3个视频信息
+                state.videos.take(3).forEachIndexed { index, video ->
+                    Log.d("HomeFragment", "【视频数据示例 ${index + 1}】标题: ${video.title}, 分类: ${video.category}, URL: ${video.url}")
+                }
+                showSuccess(state)
+            }
+            is VideoListUiState.Error -> {
+                Log.e("HomeFragment", "【UI状态】显示错误: ${state.message}")
+                showError(state)
+            }
+            else -> {
+                Log.d("HomeFragment", "【UI状态】隐藏所有视图")
+                hideAllViews()
+            }
         }
     }
 
@@ -164,7 +213,9 @@ class HomeFragment : Fragment() {
         binding.progressBar.isVisible = false
         binding.recyclerView.isVisible = state.videos.isNotEmpty()
         binding.emptyView.isVisible = state.videos.isEmpty()
+        Log.d("HomeFragment", "【显示成功】RecyclerView可见: ${binding.recyclerView.isVisible}, 空视图可见: ${binding.emptyView.isVisible}")
         videoAdapter.submitList(state.videos)
+        Log.d("HomeFragment", "【显示成功】已提交 ${state.videos.size} 个视频到适配器")
         updateCategories(state.categories)
     }
 
@@ -173,6 +224,7 @@ class HomeFragment : Fragment() {
         binding.recyclerView.isVisible = false
         binding.emptyView.isVisible = true
         binding.emptyView.text = state.message
+        Log.e("HomeFragment", "【显示错误】错误消息: ${state.message}")
     }
 
     private fun hideAllViews() {
@@ -180,9 +232,15 @@ class HomeFragment : Fragment() {
     }
 
     private fun updateCategories(categories: List<VideoCategory>) {
+        Log.d("HomeFragment", "【更新分类】分类数量: ${categories.size}")
         binding.categoryChipGroup.removeAllViews()
         addAllChip()
-        categories.take(Constants.DEFAULT_CATEGORY_LIMIT).forEach { category -> addCategoryChip(category) }
+        val displayCategories = categories.take(Constants.DEFAULT_CATEGORY_LIMIT)
+        Log.d("HomeFragment", "【更新分类】显示分类数量: ${displayCategories.size}（限制: ${Constants.DEFAULT_CATEGORY_LIMIT}）")
+        displayCategories.forEachIndexed { index, category -> 
+            Log.d("HomeFragment", "【更新分类】添加分类 ${index + 1}: ${category.name}")
+            addCategoryChip(category) 
+        }
     }
 
     private fun addAllChip() {

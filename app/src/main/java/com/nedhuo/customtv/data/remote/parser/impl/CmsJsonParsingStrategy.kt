@@ -101,7 +101,13 @@ class CmsJsonParsingStrategy @Inject constructor() : ParsingStrategy {
             android.util.Log.i("CmsJsonParser", "【CMS JSON解析】JSON解析成功，视频数量: ${response.videos.size}, 分类数量: ${response.categories.size}, 页码: ${response.page}/${response.pageCount}")
             
             // 步骤2: 转换分类列表
-            android.util.Log.d("CmsJsonParser", "【CMS JSON解析】开始转换分类列表")
+            android.util.Log.d("CmsJsonParser", "【CMS JSON解析】开始转换分类列表，原始分类数量: ${response.categories.size}")
+            
+            // 输出原始分类数据示例（前5个）
+            response.categories.take(5).forEachIndexed { index, category ->
+                android.util.Log.d("CmsJsonParser", "【原始分类数据示例 ${index + 1}】typeId: ${category.typeId}, typeName: ${category.typeName}")
+            }
+            
             val categories = response.categories.map { 
                 VideoCategory(
                     id = it.typeId,           // 分类ID
@@ -110,11 +116,18 @@ class CmsJsonParsingStrategy @Inject constructor() : ParsingStrategy {
                     description = null
                 )
             }
+            android.util.Log.i("CmsJsonParser", "【CMS JSON解析】分类转换完成，共 ${categories.size} 个分类")
 
             // 步骤3: 转换视频列表
-            android.util.Log.d("CmsJsonParser", "【CMS JSON解析】开始转换视频列表")
-            val videos = response.videos.map { dto ->
-                Video(
+            android.util.Log.d("CmsJsonParser", "【CMS JSON解析】开始转换视频列表，原始视频数量: ${response.videos.size}")
+            
+            // 输出原始视频数据示例（前3个）
+            response.videos.take(3).forEachIndexed { index, dto ->
+                android.util.Log.d("CmsJsonParser", "【原始视频数据示例 ${index + 1}】vodId: ${dto.vodId}, vodName: ${dto.vodName}, typeId: ${dto.typeId}, typeName: ${dto.typeName}, vodPic: ${dto.vodPic?.take(50) ?: "null"}, vodPlayUrl: ${dto.vodPlayUrl?.take(50) ?: "null"}")
+            }
+            
+            val videos = response.videos.mapIndexed { index, dto ->
+                val video = Video(
                     id = dto.vodId,                                    // 视频ID
                     title = dto.vodName,                               // 视频标题
                     url = url,                                         // 详情页URL（这里用API地址代替，实际应该解析详情页URL）
@@ -125,7 +138,13 @@ class CmsJsonParsingStrategy @Inject constructor() : ParsingStrategy {
                     playUrl = dto.vodPlayUrl,                          // 播放URL（原始播放列表字符串，格式如：线路1$url1#线路2$url2）
                     sourceUrl = url
                 )
+                // 每处理100个视频输出一次进度
+                if ((index + 1) % 100 == 0) {
+                    android.util.Log.d("CmsJsonParser", "【CMS JSON解析】视频转换进度: ${index + 1}/${response.videos.size}")
+                }
+                video
             }
+            android.util.Log.i("CmsJsonParser", "【CMS JSON解析】视频转换完成，共 ${videos.size} 个视频")
 
             // 步骤4: 构建分页信息
             val currentPage = response.page?.toIntOrNull() ?: 1
@@ -138,13 +157,16 @@ class CmsJsonParsingStrategy @Inject constructor() : ParsingStrategy {
             )
             android.util.Log.d("CmsJsonParser", "【CMS JSON解析】分页信息: 当前页 $currentPage/$response.pageCount, 总数: ${response.total}")
 
-            // 显示前几个视频信息
-            videos.take(3).forEach { video ->
-                android.util.Log.d("CmsJsonParser", "【视频信息】标题: ${video.title}, 分类: ${video.category}")
+            // 输出转换后的视频数据示例（前5个）
+            videos.take(5).forEachIndexed { index, video ->
+                android.util.Log.i("CmsJsonParser", "【转换后视频数据示例 ${index + 1}】ID: ${video.id}, 标题: ${video.title}, 分类: ${video.category}, 缩略图: ${video.thumbnailUrl?.take(50) ?: "null"}, 播放URL: ${video.playUrl?.take(50) ?: "null"}")
+            }
+            if (videos.size > 5) {
+                android.util.Log.d("CmsJsonParser", "【视频信息】... 还有 ${videos.size - 5} 个视频未显示")
             }
 
             // 步骤5: 返回内容解析结果
-            android.util.Log.i("CmsJsonParser", "【CMS JSON解析】解析完成，返回 ${videos.size} 个视频，${categories.size} 个分类")
+            android.util.Log.i("CmsJsonParser", "【CMS JSON解析】解析完成，返回 ${videos.size} 个视频，${categories.size} 个分类，分页信息: 当前页 $currentPage/$response.pageCount，总数: ${response.total}")
             return ParsingResult.Content(
                 ParseResult(
                     sourceUrl = url,

@@ -53,8 +53,8 @@ class SourceSelectionActivity : AppCompatActivity() {
     private fun observeSources() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.availableSources.collect { sources ->
-                    adapter.submitList(sources)
+                viewModel.availableSitesForCurrentTvBoxSource.collect { sites ->
+                    adapter.submitList(sites)
                 }
             }
         }

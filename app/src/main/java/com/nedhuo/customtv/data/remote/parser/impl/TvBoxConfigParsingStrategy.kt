@@ -91,19 +91,35 @@ class TvBoxConfigParsingStrategy @Inject constructor() : ParsingStrategy {
             android.util.Log.i("TvBoxConfigParser", "【TvBox配置解析】JSON解析成功，站点数量: ${config.sites.size}, spider: ${config.spider}, wallpaper: ${config.wallpaper}")
             
             // 步骤2: 将每个site转换为VideoSource
-            android.util.Log.d("TvBoxConfigParser", "【TvBox配置解析】开始转换站点列表")
-            val sources = config.sites.map { site ->
+            android.util.Log.d("TvBoxConfigParser", "【TvBox配置解析】开始转换站点列表，原始站点数量: ${config.sites.size}")
+            
+            // 输出原始站点数据示例（前3个）
+            config.sites.take(3).forEachIndexed { index, site ->
+                android.util.Log.d("TvBoxConfigParser", "【原始站点数据示例 ${index + 1}】key: ${site.key}, name: ${site.name}, type: ${site.type}, api: ${site.api}, ext: ${site.ext?.take(50) ?: "null"}, searchable: ${site.searchable}, categories: ${site.categories?.size ?: 0}")
+            }
+            
+            val sources = config.sites.mapIndexed { index, site ->
                 // 步骤2.1: 确定站点的baseUrl
                 // 优先级: ext（解码后） > api（如果是HTTP） > api（原值）
+                val originalExt = site.ext
+                val originalApi = site.api
                 val sourceUrl = if (!site.ext.isNullOrBlank()) {
                     // 尝试解码ext字段（可能是Base64编码的URL）
-                    resolveExt(site.ext) ?: if (site.api.startsWith("http")) site.api else site.api
+                    val decodedExt = resolveExt(site.ext)
+                    if (decodedExt != null) {
+                        android.util.Log.d("TvBoxConfigParser", "【站点 ${index + 1}】ext字段解码成功: ${site.ext.take(30)}... → $decodedExt")
+                        decodedExt
+                    } else {
+                        android.util.Log.d("TvBoxConfigParser", "【站点 ${index + 1}】ext字段解码失败，使用api字段")
+                        if (site.api.startsWith("http")) site.api else site.api
+                    }
                 } else if (site.api.startsWith("http")) {
                     // api字段是HTTP链接，直接使用
+                    android.util.Log.d("TvBoxConfigParser", "【站点 ${index + 1}】使用api字段（HTTP链接）: ${site.api}")
                     site.api
                 } else {
                     // 非标准格式（如csp_XML），保留原值
-                    // 后续可能需要特定的ContentParser处理
+                    android.util.Log.d("TvBoxConfigParser", "【站点 ${index + 1}】使用api字段（非标准格式）: ${site.api}")
                     site.api
                 }
 
@@ -128,8 +144,12 @@ class TvBoxConfigParsingStrategy @Inject constructor() : ParsingStrategy {
             }
             
             android.util.Log.d("TvBoxConfigParser", "【TvBox配置解析】站点转换完成，共 ${sources.size} 个站点")
-            sources.take(3).forEach { source ->
-                android.util.Log.d("TvBoxConfigParser", "【站点信息】ID: ${source.id}, 名称: ${source.name}, baseUrl: ${source.baseUrl}")
+            // 输出转换后的站点数据示例（前5个）
+            sources.take(5).forEachIndexed { index, source ->
+                android.util.Log.i("TvBoxConfigParser", "【转换后站点数据示例 ${index + 1}】ID: ${source.id}, 名称: ${source.name}, baseUrl: ${source.baseUrl}, type: ${source.type}, searchable: ${source.searchable}, categories: ${source.categories?.size ?: 0}")
+            }
+            if (sources.size > 5) {
+                android.util.Log.d("TvBoxConfigParser", "【站点信息】... 还有 ${sources.size - 5} 个站点未显示")
             }
             
             // 步骤3: 返回配置解析结果

@@ -1,6 +1,7 @@
 package com.nedhuo.customtv.data.repository
 
 import android.util.Log
+import com.nedhuo.customtv.data.local.DatabaseHelper
 import com.nedhuo.customtv.data.local.dao.SiteDao
 import com.nedhuo.customtv.data.local.dao.TvBoxSourceDao
 import com.nedhuo.customtv.data.local.dao.VideoDao
@@ -46,9 +47,10 @@ import javax.inject.Singleton
 class VideoRepositoryImpl @Inject constructor(
     private val videoApiService: VideoApiService,
     private val parsingStrategyFactory: ParsingStrategyFactory,
-    private val videoDao: VideoDao,
-    private val tvBoxSourceDao: TvBoxSourceDao,
-    private val siteDao: SiteDao,
+    private val databaseHelper: DatabaseHelper,
+    private val videoDao: VideoDao, // 保留用于 Flow 查询
+    private val tvBoxSourceDao: TvBoxSourceDao, // 保留用于 Flow 查询
+    private val siteDao: SiteDao, // 保留用于 Flow 查询
     // 保留旧的 parser 以兼容（如果需要）或直接移除
     private val htmlParser: HtmlParser // 用于 parseVideoDetail 和 searchVideos
 ) : VideoRepository {
@@ -106,8 +108,7 @@ class VideoRepositoryImpl @Inject constructor(
                         Log.d(TAG, "【配置解析】TvBoxSource ID: $tvBoxSourceId, 默认站点ID: $defaultSiteId")
                         
                         // 步骤3.1: 保存TvBoxSource到数据库
-                        Log.d(TAG, "【数据库操作】开始保存TvBoxSource到数据库")
-                        tvBoxSourceDao.insertSource(
+                        databaseHelper.saveTvBoxSource(
                             TvBoxSourceEntity(
                                 id = tvBoxSourceId,
                                 name = "默认接口源",
@@ -118,29 +119,15 @@ class VideoRepositoryImpl @Inject constructor(
                                 isCurrent = true
                             )
                         )
-                        Log.d(TAG, "【数据库操作】TvBoxSource已插入，spider: ${result.spider}, wallpaper: ${result.wallpaper}")
                         
                         // 确保只有当前TvBoxSource被标记为isCurrent
-                        tvBoxSourceDao.clearOtherCurrent(tvBoxSourceId)
-                        tvBoxSourceDao.setCurrent(tvBoxSourceId)
-                        Log.d(TAG, "【数据库操作】已设置TvBoxSource为当前源")
+                        databaseHelper.setCurrentTvBoxSource(tvBoxSourceId)
                         
-                        // 步骤3.2: 删除该TvBoxSource下的旧站点，插入新站点
-                        Log.d(TAG, "【数据库操作】开始更新站点列表，删除旧站点")
-                        siteDao.deleteSitesBySource(tvBoxSourceId)
-                        val siteEntities = result.sources.map { it.toEntity() }
-                        siteDao.insertSites(siteEntities)
-                        Log.i(TAG, "【数据库保存】已保存 ${siteEntities.size} 个站点到数据库")
-                        siteEntities.take(5).forEach { site ->
-                            Log.d(TAG, "【站点信息】ID: ${site.id}, 名称: ${site.name}, URL: ${site.baseUrl}")
-                        }
-                        if (siteEntities.size > 5) {
-                            Log.d(TAG, "【站点信息】... 还有 ${siteEntities.size - 5} 个站点")
-                        }
+                        // 步骤3.2: 保存站点列表到数据库
+                        databaseHelper.saveSites(result.sources, tvBoxSourceId)
                         
                         // 步骤3.3: 更新当前站点ID
-                        tvBoxSourceDao.updateCurrentSiteId(tvBoxSourceId, defaultSiteId)
-                        Log.d(TAG, "【数据库操作】已更新当前站点ID: $defaultSiteId")
+                        databaseHelper.updateCurrentSiteId(tvBoxSourceId, defaultSiteId)
                         
                         // 返回配置结果（videos为空，因为这是配置解析，不是视频解析）
                         ParseResult(
@@ -178,7 +165,7 @@ class VideoRepositoryImpl @Inject constructor(
                         }
                         
                         // 步骤3: 保存视频到数据库
-                        saveVideosToDatabase(parseResult, tvBoxSourceId, siteId)
+                        databaseHelper.saveVideos(parseResult.videos, tvBoxSourceId, siteId)
                         
                         parseResult
                     }
@@ -210,7 +197,7 @@ class VideoRepositoryImpl @Inject constructor(
             Log.d(TAG, "【获取当前站点视频】开始，页码: $page")
             
             // 步骤1: 获取当前TvBoxSource
-            val currentTvBoxSource = tvBoxSourceDao.getCurrentSourceSync() ?: run {
+            val currentTvBoxSource = databaseHelper.getCurrentTvBoxSourceSync() ?: run {
                 Log.w(TAG, "【警告】当前没有TvBoxSource，无法获取视频")
                 return@withContext null
             }
@@ -224,7 +211,7 @@ class VideoRepositoryImpl @Inject constructor(
             Log.d(TAG, "【获取当前站点视频】站点ID: $currentSiteId")
             
             // 步骤3: 从数据库获取站点信息
-            val site = siteDao.getSiteById(currentSiteId) ?: run {
+            val site = databaseHelper.getSiteById(currentSiteId) ?: run {
                 Log.w(TAG, "【警告】找不到站点: $currentSiteId")
                 return@withContext null
             }
@@ -257,39 +244,6 @@ class VideoRepositoryImpl @Inject constructor(
         } else url
     }
 
-    /**
-     * 保存视频列表到数据库
-     * 
-     * 【数据流向】
-     * ParseResult.videos → VideoEntity → 数据库videos表
-     * 
-     * 【保存策略】
-     * 1. 先删除该站点下的所有旧视频（避免重复）
-     * 2. 插入新解析的视频列表
-     * 
-     * 【注意】
-     * - 视频ID格式: "$tvBoxSourceId:$siteId:$videoId"（确保唯一性）
-     * - 如果视频数量很大，可能需要分批插入
-     */
-    private suspend fun saveVideosToDatabase(result: ParseResult, tvBoxSourceId: String, siteId: String) {
-        Log.i(TAG, "【数据库保存】开始保存 ${result.videos.size} 个视频，TvBoxSource: $tvBoxSourceId, 站点: $siteId")
-        
-        // 步骤1: 删除该站点下的所有旧视频（避免数据重复）
-        Log.d(TAG, "【数据库清理】开始删除旧视频")
-        videoDao.deleteVideosBySite(tvBoxSourceId, siteId)
-        Log.d(TAG, "【数据库清理】已删除旧视频")
-        
-        // 步骤2: 转换Domain模型为Entity并批量插入
-        Log.d(TAG, "【数据库保存】开始转换并插入视频实体")
-        val videoEntities = result.videos.map { it.toEntity(tvBoxSourceId, siteId) }
-        videoDao.insertVideos(videoEntities)
-        Log.i(TAG, "【数据库保存】完成，已保存 ${videoEntities.size} 个视频到数据库")
-        
-        // 显示前几个视频的ID用于调试
-        videoEntities.take(3).forEach { entity ->
-            Log.d(TAG, "【视频实体】ID: ${entity.id}, 标题: ${entity.title}")
-        }
-    }
 
     /**
      * 解析视频详情页
@@ -318,11 +272,12 @@ class VideoRepositoryImpl @Inject constructor(
                 val video = htmlParser.parseVideoDetail(html, videoUrl)
                 
                 // 步骤3: 保存到数据库（可选）
-                val currentTvBoxSource = tvBoxSourceDao.getCurrentSourceSync()
+                val currentTvBoxSource = databaseHelper.getCurrentTvBoxSourceSync()
                 val tvBoxSourceId = currentTvBoxSource?.id
                 val siteId = currentTvBoxSource?.currentSiteId
                 if (!tvBoxSourceId.isNullOrBlank() && !siteId.isNullOrBlank()) {
-                    videoDao.insertVideo(video.toEntity(tvBoxSourceId, siteId))
+                    val videoEntity = video.toEntity(tvBoxSourceId, siteId)
+                    videoDao.insertVideo(videoEntity)
                     Log.d(TAG, "【数据库保存】视频详情已保存: ${video.title}")
                 } else {
                     Log.w(TAG, "【警告】当前没有TvBoxSource，视频详情未保存到数据库")
@@ -426,17 +381,21 @@ class VideoRepositoryImpl @Inject constructor(
 
     override suspend fun getVideoById(id: String): Video? {
         return withContext(Dispatchers.IO) {
-            videoDao.getVideoById(id)?.toDomain()
+            databaseHelper.getVideoById(id)?.toDomain()
         }
     }
 
     override suspend fun saveVideo(video: Video) {
         withContext(Dispatchers.IO) {
-            val currentTvBoxSource = tvBoxSourceDao.getCurrentSourceSync()
+            val currentTvBoxSource = databaseHelper.getCurrentTvBoxSourceSync()
             val tvBoxSourceId = currentTvBoxSource?.id
             val siteId = currentTvBoxSource?.currentSiteId
             if (!tvBoxSourceId.isNullOrBlank() && !siteId.isNullOrBlank()) {
-                videoDao.insertVideo(video.toEntity(tvBoxSourceId, siteId))
+                val videoEntity = video.toEntity(tvBoxSourceId, siteId)
+                videoDao.insertVideo(videoEntity)
+                Log.d(TAG, "【保存视频】已保存: ${video.title}")
+            } else {
+                Log.w(TAG, "【保存视频】当前没有TvBoxSource，视频未保存")
             }
         }
     }

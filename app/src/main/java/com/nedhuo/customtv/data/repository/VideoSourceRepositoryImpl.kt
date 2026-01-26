@@ -13,6 +13,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -29,15 +30,16 @@ class VideoSourceRepositoryImpl @Inject constructor(
 
     companion object {
         private const val TAG = "VideoSourceRepository"
+        private const val LOCAL_TVBOX_SOURCE_ID = "local_sites"
+        private const val LOCAL_TVBOX_SOURCE_URL = "local://sites"
     }
 
     override fun getAllSources(): Flow<List<VideoSource>> =
         siteDao.getAllSitesAllSources().map { it.toDomainList() }
 
     override fun getEnabledSources(): Flow<List<VideoSource>> {
-        return tvBoxSourceDao.getCurrentSource().flatMapLatest { tvBoxSource ->
-            if (tvBoxSource == null) return@flatMapLatest flowOf(emptyList())
-            siteDao.getEnabledSites(tvBoxSource.id).map { it.toDomainList() }
+        return siteDao.getAllSitesAllSources().map { sites ->
+            sites.filter { it.isEnabled }.toDomainList()
         }
     }
 
@@ -46,13 +48,10 @@ class VideoSourceRepositoryImpl @Inject constructor(
 
     override suspend fun getDefaultSource(): VideoSource? {
         Log.d(TAG, "【获取默认站点】开始获取默认站点")
-        val tvBoxSource = tvBoxSourceDao.getCurrentSourceSync()
-        if (tvBoxSource == null) {
-            Log.w(TAG, "【获取默认站点】当前没有TvBoxSource")
-            return null
-        }
-        Log.d(TAG, "【获取默认站点】TvBoxSource ID: ${tvBoxSource.id}, currentSiteId: ${tvBoxSource.currentSiteId}")
-        val site = siteDao.getDefaultSite(tvBoxSource.id)?.toDomain()
+        val site = siteDao.getAllSitesAllSources()
+            .map { sites -> sites.firstOrNull { it.isEnabled } ?: sites.firstOrNull() }
+            .firstOrNull()
+            ?.toDomain()
         if (site != null) {
             Log.d(TAG, "【获取默认站点】找到默认站点: ${site.name}, ID: ${site.id}")
         } else {
@@ -62,7 +61,6 @@ class VideoSourceRepositoryImpl @Inject constructor(
     }
 
     override suspend fun addSource(source: VideoSource) {
-        ensureCurrentTvBoxSourceExists(source.tvBoxSourceId)
         siteDao.insertSite(source.toEntity())
     }
 
@@ -89,8 +87,11 @@ class VideoSourceRepositoryImpl @Inject constructor(
     override fun getCurrentSource(): Flow<VideoSource?> {
         return tvBoxSourceDao.getCurrentSource().flatMapLatest { tvBoxSource ->
             if (tvBoxSource == null) {
-                Log.d(TAG, "【获取当前站点】当前没有TvBoxSource")
-                return@flatMapLatest flowOf(null)
+                Log.d(TAG, "【获取当前站点】没有TvBoxSource，直接从站点表获取")
+                return@flatMapLatest siteDao.getAllSitesAllSources().map { sites ->
+                    val site = sites.firstOrNull { it.isEnabled } ?: sites.firstOrNull()
+                    site?.toDomain()
+                }
             }
             val currentSiteId = tvBoxSource.currentSiteId
             if (currentSiteId.isNullOrBlank()) {
@@ -113,16 +114,31 @@ class VideoSourceRepositoryImpl @Inject constructor(
     override suspend fun updateCurrentSource(id: String) {
         Log.i(TAG, "【更新当前站点】开始更新当前站点ID: $id")
         val currentSource = tvBoxSourceDao.getCurrentSourceSync()
-        if (currentSource == null) {
-            // 如果没有当前TvBoxSource，不应该创建垃圾数据
-            // 应该先初始化TvBoxSource（通过解析配置源）
-            Log.e(TAG, "【更新当前站点】错误：没有可用的TvBox配置源")
-            throw IllegalStateException("没有可用的TvBox配置源，请先添加配置源")
+        val tvBoxSourceId = if (currentSource == null) {
+            Log.w(TAG, "【更新当前站点】当前没有TvBoxSource，创建本地占位源")
+            ensureLocalTvBoxSourceExists()
+            LOCAL_TVBOX_SOURCE_ID
+        } else {
+            currentSource.id
         }
-        val tvBoxSourceId = currentSource.id
         Log.d(TAG, "【更新当前站点】TvBoxSource ID: $tvBoxSourceId, 新站点ID: $id")
         tvBoxSourceDao.updateCurrentSiteId(tvBoxSourceId, id)
         Log.i(TAG, "【更新当前站点】更新完成")
+    }
+
+    override fun getEnabledSitesForCurrentTvBoxSource(): Flow<List<VideoSource>> {
+        return tvBoxSourceDao.getCurrentSource().flatMapLatest { tvBoxSource ->
+            if (tvBoxSource == null) {
+                Log.d(TAG, "【获取当前配置源下的启用站点】没有当前配置源，返回空列表")
+                return@flatMapLatest flowOf(emptyList())
+            }
+            Log.d(TAG, "【获取当前配置源下的启用站点】配置源ID: ${tvBoxSource.id}")
+            siteDao.getEnabledSites(tvBoxSource.id).map { sites ->
+                val enabledSites = sites.toDomainList()
+                Log.d(TAG, "【获取当前配置源下的启用站点】找到 ${enabledSites.size} 个启用站点")
+                enabledSites
+            }
+        }
     }
 
     override suspend fun updateTvBoxConfig(spider: String?, wallpaper: String?, jsonConfigUrl: String?) {
@@ -164,5 +180,21 @@ class VideoSourceRepositoryImpl @Inject constructor(
         tvBoxSourceDao.insertSource(newSource)
         tvBoxSourceDao.clearOtherCurrent(sourceId)
         tvBoxSourceDao.setCurrent(sourceId)
+    }
+
+    private suspend fun ensureLocalTvBoxSourceExists() {
+        val newSource = TvBoxSourceEntity(
+            id = LOCAL_TVBOX_SOURCE_ID,
+            name = "本地站点",
+            configUrl = LOCAL_TVBOX_SOURCE_URL,
+            spider = null,
+            wallpaper = null,
+            currentSiteId = null,
+            isCurrent = true
+        )
+        tvBoxSourceDao.insertSource(newSource)
+        tvBoxSourceDao.clearOtherCurrent(LOCAL_TVBOX_SOURCE_ID)
+        tvBoxSourceDao.setCurrent(LOCAL_TVBOX_SOURCE_ID)
+        Log.i(TAG, "【更新当前站点】已创建本地占位源: $LOCAL_TVBOX_SOURCE_ID")
     }
 }
