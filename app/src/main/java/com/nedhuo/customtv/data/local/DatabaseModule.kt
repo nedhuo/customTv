@@ -27,7 +27,12 @@ object DatabaseModule {
             CustomTvDatabase::class.java,
             CustomTvDatabase.DATABASE_NAME
         )
-            .addMigrations(CustomTvDatabase.MIGRATION_1_2, CustomTvDatabase.MIGRATION_2_3, CustomTvDatabase.MIGRATION_3_4)
+            .addMigrations(
+                CustomTvDatabase.MIGRATION_1_2,
+                CustomTvDatabase.MIGRATION_2_3,
+                CustomTvDatabase.MIGRATION_3_4,
+                CustomTvDatabase.MIGRATION_4_5
+            )
             .fallbackToDestructiveMigration()
             .build()
     }

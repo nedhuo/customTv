@@ -17,6 +17,7 @@ import com.nedhuo.customtv.domain.model.VideoSource
 import com.nedhuo.customtv.presentation.ui.activity.DatabaseViewerActivity
 import com.nedhuo.customtv.presentation.viewmodel.AddSourceEvent
 import com.nedhuo.customtv.presentation.viewmodel.VideoSourceViewModel
+import com.nedhuo.customtv.util.AppLogger
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
@@ -83,11 +84,27 @@ class SettingsFragment : Fragment() {
 
     /**
      * 显示站点选择对话框
+     *
+     * 【数据来源】
+     * 优先使用 availableSitesForCurrentTvBoxSource（当前配置源下的启用站点）
+     * 如果为空，则回退到 sources（所有站点）
+     *
+     * 【过滤逻辑】
+     * 自动过滤掉不支持的站点（如纯 Spider 类型站点），避免用户选择后报错
      */
     private fun showSourceSelectionDialog() {
         viewLifecycleOwner.lifecycleScope.launch {
-            val sources = viewModel.sources.value
-            if (sources.isEmpty()) {
+            // 优先使用当前配置源下的启用站点
+            var allSites = viewModel.availableSitesForCurrentTvBoxSource.value
+            var dialogTitle = "切换站点"
+
+            // 如果当前配置源下没有站点，回退到所有站点
+            if (allSites.isEmpty()) {
+                allSites = viewModel.sources.value
+                dialogTitle = "切换站点（所有站点）"
+            }
+
+            if (allSites.isEmpty()) {
                 Snackbar.make(
                     binding.root,
                     "没有可用的站点，请先添加配置源",
@@ -96,16 +113,45 @@ class SettingsFragment : Fragment() {
                 return@launch
             }
 
-            val sourceNames = sources.map { it.name }.toTypedArray()
+            // 过滤掉不支持的站点
+            val supportedSites = allSites.filter { site ->
+                val (canParse, _) = AppLogger.checkSiteParsable(
+                    siteType = site.type,
+                    apiUrl = site.api,
+                    baseUrl = site.baseUrl
+                )
+                canParse
+            }
+
+            // 计算被过滤掉的站点数量
+            val unsupportedCount = allSites.size - supportedSites.size
+
+            if (supportedSites.isEmpty()) {
+                val message = if (unsupportedCount > 0) {
+                    "没有可用的站点（$unsupportedCount 个站点暂不支持：Spider/JS类型需要jar支持）"
+                } else {
+                    "没有可用的站点，请先添加配置源"
+                }
+                Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG).show()
+                return@launch
+            }
+
+            // 更新标题，显示过滤信息
+            if (unsupportedCount > 0) {
+                dialogTitle = "$dialogTitle（$unsupportedCount 个不支持）"
+            }
+
+            val siteNames = supportedSites.map { it.name }.toTypedArray()
             val currentSource = viewModel.defaultSource.value
-            val checkedItem = sources.indexOfFirst { it.id == currentSource?.id }.takeIf { it != -1 } ?: 0
+            val checkedItem = supportedSites.indexOfFirst { it.id == currentSource?.id }
+                .takeIf { it != -1 } ?: 0
 
             AlertDialog.Builder(requireContext())
-                .setTitle("切换站点")
-                .setSingleChoiceItems(sourceNames, checkedItem) { dialog, which ->
-                    val selectedSource = sources[which]
+                .setTitle(dialogTitle)
+                .setSingleChoiceItems(siteNames, checkedItem) { dialog, which ->
+                    val selectedSite = supportedSites[which]
                     // 切换站点会更新当前源并触发解析
-                    viewModel.switchSource(selectedSource)
+                    viewModel.switchSource(selectedSite)
                     dialog.dismiss()
                 }
                 .setNegativeButton("取消", null)

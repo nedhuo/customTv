@@ -1,9 +1,11 @@
 package com.nedhuo.customtv.data.remote.parser.impl
 
 import android.util.Base64
+import android.util.Log
 import com.google.gson.Gson
 import com.nedhuo.customtv.data.remote.JsonConfigException
 import com.nedhuo.customtv.data.remote.model.TvBoxConfigDto
+import com.nedhuo.customtv.data.remote.model.TvBoxSiteDto
 import com.nedhuo.customtv.data.remote.parser.base.ParsingResult
 import com.nedhuo.customtv.data.remote.parser.base.ParsingStrategy
 import com.nedhuo.customtv.domain.model.VideoSource
@@ -41,6 +43,10 @@ import javax.inject.Singleton
 @Singleton
 class TvBoxConfigParsingStrategy @Inject constructor() : ParsingStrategy {
 
+    companion object {
+        private const val TAG = "TvBoxConfigParser"
+    }
+
     private val gson = Gson()
 
     /**
@@ -64,101 +70,120 @@ class TvBoxConfigParsingStrategy @Inject constructor() : ParsingStrategy {
 
     /**
      * 解析TvBox配置JSON
-     * 
-     * 【输入】
-     * @param content JSON字符串（TvBox配置格式）
-     * @param url 配置源URL（用作tvBoxSourceId）
-     * 
-     * 【输出】
-     * ParsingResult.Config - 包含站点列表、spider、wallpaper
-     * 
-     * 【异常】
-     * JsonConfigException - JSON解析失败或格式不正确
-     * 
-     * 【数据转换】
-     * TvBoxConfigDto.sites → List<VideoSource>
-     * - site.key → VideoSource.id
-     * - site.name → VideoSource.name
-     * - site.ext/api → VideoSource.baseUrl（经过resolveExt处理）
-     * - 其他字段直接映射
      */
     override suspend fun parse(content: String, url: String): ParsingResult {
-        android.util.Log.d("TvBoxConfigParser", "【TvBox配置解析】开始解析，URL: $url")
+        Log.d(TAG, "【TvBox配置解析】开始解析")
+        Log.d(TAG, "  URL: $url")
+        Log.d(TAG, "  内容长度: ${content.length}")
+
         try {
             // 步骤1: JSON反序列化
-            android.util.Log.d("TvBoxConfigParser", "【TvBox配置解析】开始JSON反序列化")
-            val config = gson.fromJson(content, TvBoxConfigDto::class.java)
-            android.util.Log.i("TvBoxConfigParser", "【TvBox配置解析】JSON解析成功，站点数量: ${config.sites.size}, spider: ${config.spider}, wallpaper: ${config.wallpaper}")
-            
-            // 步骤2: 将每个site转换为VideoSource
-            android.util.Log.d("TvBoxConfigParser", "【TvBox配置解析】开始转换站点列表，原始站点数量: ${config.sites.size}")
-            
-            // 输出原始站点数据示例（前3个）
-            config.sites.take(3).forEachIndexed { index, site ->
-                android.util.Log.d("TvBoxConfigParser", "【原始站点数据示例 ${index + 1}】key: ${site.key}, name: ${site.name}, type: ${site.type}, api: ${site.api}, ext: ${site.ext?.take(50) ?: "null"}, searchable: ${site.searchable}, categories: ${site.categories?.size ?: 0}")
+            Log.d(TAG, "【JSON反序列化】开始...")
+            val config: TvBoxConfigDto
+            try {
+                config = gson.fromJson(content, TvBoxConfigDto::class.java)
+            } catch (e: Exception) {
+                Log.e(TAG, "【JSON反序列化失败】")
+                Log.e(TAG, "  错误类型: ${e.javaClass.simpleName}")
+                Log.e(TAG, "  错误信息: ${e.message}")
+                Log.e(TAG, "  内容预览: ${content.take(300)}")
+                throw JsonConfigException("JSON反序列化失败: ${e.message}", e)
             }
-            
-            val sources = config.sites.mapIndexed { index, site ->
-                // 步骤2.1: 确定站点的baseUrl
-                // 优先级: ext（解码后） > api（如果是HTTP） > api（原值）
-                val originalExt = site.ext
-                val originalApi = site.api
-                val sourceUrl = if (!site.ext.isNullOrBlank()) {
-                    // 尝试解码ext字段（可能是Base64编码的URL）
-                    val decodedExt = resolveExt(site.ext)
-                    if (decodedExt != null) {
-                        android.util.Log.d("TvBoxConfigParser", "【站点 ${index + 1}】ext字段解码成功: ${site.ext.take(30)}... → $decodedExt")
-                        decodedExt
-                    } else {
-                        android.util.Log.d("TvBoxConfigParser", "【站点 ${index + 1}】ext字段解码失败，使用api字段")
-                        if (site.api.startsWith("http")) site.api else site.api
-                    }
-                } else if (site.api.startsWith("http")) {
-                    // api字段是HTTP链接，直接使用
-                    android.util.Log.d("TvBoxConfigParser", "【站点 ${index + 1}】使用api字段（HTTP链接）: ${site.api}")
-                    site.api
-                } else {
-                    // 非标准格式（如csp_XML），保留原值
-                    android.util.Log.d("TvBoxConfigParser", "【站点 ${index + 1}】使用api字段（非标准格式）: ${site.api}")
-                    site.api
-                }
 
-                // 步骤2.2: 构建VideoSource对象
-                VideoSource(
-                    id = site.key,                    // 站点唯一标识
-                    tvBoxSourceId = url,              // 所属TvBoxSource的ID（配置URL）
-                    name = site.name,                 // 站点名称
-                    baseUrl = sourceUrl,              // 站点API URL（用于解析视频）
-                    isEnabled = true,                 // 默认启用
-                    priority = 0,                     // 默认优先级
-                    type = site.type,                 // 站点类型
-                    api = site.api,                   // 原始api字段
-                    ext = site.ext,                   // 原始ext字段
-                    jar = site.jar,                   // jar文件URL
-                    playerType = site.playerType,      // 播放器类型
-                    searchable = site.searchable,      // 是否可搜索
-                    quickSearch = site.quickSearch,     // 是否支持快速搜索
-                    filterable = site.filterable,      // 是否可筛选
-                    categories = site.categories       // 分类列表
-                )
+            // 检查解析结果
+            if (config.sites.isEmpty()) {
+                Log.e(TAG, "【解析结果异常】sites数组为空")
+                Log.e(TAG, "  内容预览: ${content.take(500)}")
+                throw JsonConfigException("TvBox配置的sites数组为空")
             }
-            
-            android.util.Log.d("TvBoxConfigParser", "【TvBox配置解析】站点转换完成，共 ${sources.size} 个站点")
-            // 输出转换后的站点数据示例（前5个）
+
+            Log.i(TAG, "【JSON解析成功】")
+            Log.i(TAG, "  站点数量: ${config.sites.size}")
+            Log.i(TAG, "  spider: ${config.spider?.take(100) ?: "无"}")
+            Log.i(TAG, "  wallpaper: ${config.wallpaper ?: "无"}")
+
+            // 步骤2: 将每个site转换为VideoSource
+            Log.d(TAG, "【站点转换】开始转换 ${config.sites.size} 个站点...")
+
+            val sources = config.sites.mapIndexed { index, site ->
+                try {
+                    val sourceUrl = resolveSourceUrl(site, index)
+                    VideoSource(
+                        id = site.key,
+                        tvBoxSourceId = url,
+                        name = site.name,
+                        baseUrl = sourceUrl,
+                        isEnabled = true,
+                        priority = 0,
+                        type = site.type,
+                        api = site.api,
+                        ext = site.ext,
+                        jar = site.jar,
+                        playerType = site.playerType,
+                        searchable = site.searchable,
+                        quickSearch = site.quickSearch,
+                        filterable = site.filterable,
+                        categories = site.categories
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "【站点转换警告】站点 ${index + 1} (${site.name}) 转换出错: ${e.message}")
+                    // 返回一个基本的VideoSource
+                    VideoSource(
+                        id = site.key,
+                        tvBoxSourceId = url,
+                        name = site.name,
+                        baseUrl = site.api,
+                        type = site.type,
+                        api = site.api
+                    )
+                }
+            }
+
+            Log.i(TAG, "【站点转换完成】共 ${sources.size} 个站点")
+
+            // 输出站点统计信息
+            val typeStats = sources.groupBy { it.type }.mapValues { it.value.size }
+            Log.d(TAG, "  站点类型分布: $typeStats")
+            Log.d(TAG, "  可搜索站点: ${sources.count { it.searchable == 1 }}")
+
+            // 输出前5个站点详情
             sources.take(5).forEachIndexed { index, source ->
-                android.util.Log.i("TvBoxConfigParser", "【转换后站点数据示例 ${index + 1}】ID: ${source.id}, 名称: ${source.name}, baseUrl: ${source.baseUrl}, type: ${source.type}, searchable: ${source.searchable}, categories: ${source.categories?.size ?: 0}")
+                Log.d(TAG, "  站点${index + 1}: ${source.name}")
+                Log.d(TAG, "    ID: ${source.id}, type: ${source.type}")
+                Log.d(TAG, "    baseUrl: ${source.baseUrl.take(80)}")
             }
             if (sources.size > 5) {
-                android.util.Log.d("TvBoxConfigParser", "【站点信息】... 还有 ${sources.size - 5} 个站点未显示")
+                Log.d(TAG, "  ... 还有 ${sources.size - 5} 个站点")
             }
-            
-            // 步骤3: 返回配置解析结果
-            android.util.Log.i("TvBoxConfigParser", "【TvBox配置解析】解析完成，返回配置结果")
+
             return ParsingResult.Config(sources, config.spider, config.wallpaper)
+
+        } catch (e: JsonConfigException) {
+            throw e
         } catch (e: Exception) {
-            android.util.Log.e("TvBoxConfigParser", "【TvBox配置解析失败】URL: $url, 错误: ${e.message}", e)
-            throw JsonConfigException("【TvBox配置解析失败】JSON格式错误或缺少必需字段", e)
+            Log.e(TAG, "【TvBox配置解析失败】")
+            Log.e(TAG, "  URL: $url")
+            Log.e(TAG, "  错误类型: ${e.javaClass.simpleName}")
+            Log.e(TAG, "  错误信息: ${e.message}")
+            Log.e(TAG, "  内容预览: ${content.take(300)}")
+            Log.e(TAG, "【详细堆栈】", e)
+            throw JsonConfigException("TvBox配置解析失败: ${e.message}", e)
         }
+    }
+
+    /**
+     * 解析站点的URL
+     */
+    private fun resolveSourceUrl(site: TvBoxSiteDto, index: Int): String {
+        // 优先级: ext（解码后） > api（如果是HTTP） > api（原值）
+        if (!site.ext.isNullOrBlank()) {
+            val decodedExt = resolveExt(site.ext)
+            if (decodedExt != null) {
+                Log.d(TAG, "  站点${index + 1} ext解码: ${site.ext.take(30)}... → ${decodedExt.take(50)}")
+                return decodedExt
+            }
+        }
+        return site.api
     }
 
     /**

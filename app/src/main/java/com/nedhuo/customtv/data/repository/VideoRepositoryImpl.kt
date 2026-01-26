@@ -5,6 +5,7 @@ import com.nedhuo.customtv.data.local.DatabaseHelper
 import com.nedhuo.customtv.data.local.dao.SiteDao
 import com.nedhuo.customtv.data.local.dao.TvBoxSourceDao
 import com.nedhuo.customtv.data.local.dao.VideoDao
+import com.nedhuo.customtv.data.local.entity.SiteEntity
 import com.nedhuo.customtv.data.local.entity.TvBoxSourceEntity
 import com.nedhuo.customtv.data.local.mapper.VideoMapper.toDomain
 import com.nedhuo.customtv.data.local.mapper.VideoMapper.toDomainList
@@ -12,6 +13,7 @@ import com.nedhuo.customtv.data.local.mapper.VideoMapper.toEntity
 import com.nedhuo.customtv.data.local.mapper.SiteMapper.toEntity
 import com.nedhuo.customtv.data.remote.HtmlParser
 import com.nedhuo.customtv.data.remote.VideoApiService
+import com.nedhuo.customtv.data.remote.api.CmsApiHelper
 import com.nedhuo.customtv.data.remote.parser.ParsingStrategyFactory
 import com.nedhuo.customtv.data.remote.parser.base.ParsingResult
 import com.nedhuo.customtv.domain.constant.Constants.DEFAULT_SEARCH_URL
@@ -20,6 +22,7 @@ import com.nedhuo.customtv.domain.model.ParseResult
 import com.nedhuo.customtv.domain.model.Video
 import com.nedhuo.customtv.domain.model.VideoCategory
 import com.nedhuo.customtv.domain.repository.VideoRepository
+import com.nedhuo.customtv.util.AppLogger
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -48,15 +51,16 @@ class VideoRepositoryImpl @Inject constructor(
     private val videoApiService: VideoApiService,
     private val parsingStrategyFactory: ParsingStrategyFactory,
     private val databaseHelper: DatabaseHelper,
-    private val videoDao: VideoDao, // 保留用于 Flow 查询
-    private val tvBoxSourceDao: TvBoxSourceDao, // 保留用于 Flow 查询
-    private val siteDao: SiteDao, // 保留用于 Flow 查询
-    // 保留旧的 parser 以兼容（如果需要）或直接移除
-    private val htmlParser: HtmlParser // 用于 parseVideoDetail 和 searchVideos
+    private val videoDao: VideoDao,
+    private val tvBoxSourceDao: TvBoxSourceDao,
+    private val siteDao: SiteDao,
+    private val htmlParser: HtmlParser,
+    private val cmsApiHelper: CmsApiHelper
 ) : VideoRepository {
 
     companion object {
         private const val TAG = "VideoRepository"
+        private const val COMPONENT = "VideoRepo"
     }
 
     /**
@@ -85,29 +89,72 @@ class VideoRepositoryImpl @Inject constructor(
      */
     override suspend fun parseVideoList(url: String, page: Int, sourceId: String?): ParseResult? {
         return withContext(Dispatchers.IO) {
+            val fullUrl = buildFullUrl(url, page)
+            val startTime = System.currentTimeMillis()
+
             try {
-                Log.d(TAG, "【解析开始】URL: $url, 页码: $page, 站点ID: $sourceId")
-                val fullUrl = buildFullUrl(url, page)
-                Log.d(TAG, "【网络请求】完整URL: $fullUrl")
-                
+                AppLogger.logStart(AppLogger.MODULE_PARSE, "解析视频列表", COMPONENT)
+                AppLogger.logDetail(AppLogger.MODULE_PARSE, "原始URL", url, COMPONENT)
+                AppLogger.logDetail(AppLogger.MODULE_PARSE, "完整URL", fullUrl, COMPONENT)
+                AppLogger.logDetail(AppLogger.MODULE_PARSE, "页码", page, COMPONENT)
+                AppLogger.logDetail(AppLogger.MODULE_PARSE, "站点ID", sourceId ?: "未指定", COMPONENT)
+
                 // 步骤1: 网络请求获取内容
-                val content = videoApiService.getPage(fullUrl)
-                Log.d(TAG, "【网络响应】内容长度: ${content.length} 字符")
+                AppLogger.logStep(AppLogger.MODULE_NET, 1, "发起网络请求", COMPONENT)
+                AppLogger.logNetworkRequest(fullUrl, COMPONENT)
                 
+                val content: String
+                try {
+                    content = videoApiService.getPage(fullUrl)
+                    val duration = System.currentTimeMillis() - startTime
+                    val contentType = AppLogger.detectContentType(content)
+                    
+                    AppLogger.logNetworkResponse(fullUrl, true, content.length, duration, component = COMPONENT)
+                    AppLogger.logDetail(AppLogger.MODULE_NET, "内容类型", contentType, COMPONENT)
+
+                    // 记录内容预览
+                    AppLogger.logPreview(AppLogger.MODULE_NET, "响应内容预览", content, COMPONENT)
+                } catch (e: Exception) {
+                    val duration = System.currentTimeMillis() - startTime
+                    AppLogger.logNetworkResponse(fullUrl, false, errorMsg = e.message, durationMs = duration, component = COMPONENT)
+                    AppLogger.logError(AppLogger.MODULE_NET, "网络请求", e, mapOf("URL" to fullUrl), COMPONENT)
+                    AppLogger.logEnd(AppLogger.MODULE_PARSE, "解析视频列表", false, COMPONENT)
+                    return@withContext null
+                }
+
                 // 步骤2: 通过工厂模式自动选择合适的解析策略
-                // 策略选择优先级: TvBoxConfig → CMS JSON → HTML
+                AppLogger.logStep(AppLogger.MODULE_PARSE, 2, "选择解析策略", COMPONENT)
                 val result = parsingStrategyFactory.parse(content, fullUrl)
-                
+
                 when (result) {
-                    // 【分支1】TvBox配置解析结果
-                    // 触发场景: 解析 Constants.DEFAULT_TVBOX_CONFIG_URL 时
                     is ParsingResult.Config -> {
-                        Log.i(TAG, "【配置解析】检测到TvBox配置源，包含 ${result.sources.size} 个站点")
-                        val tvBoxSourceId = url // 使用配置URL作为TvBoxSource的ID
-                        val defaultSiteId = result.sources.firstOrNull()?.id // 取第一个站点作为默认站点
-                        Log.d(TAG, "【配置解析】TvBoxSource ID: $tvBoxSourceId, 默认站点ID: $defaultSiteId")
-                        
-                        // 步骤3.1: 保存TvBoxSource到数据库
+                        AppLogger.i(AppLogger.MODULE_PARSE, "【配置解析成功】站点数: ${result.sources.size}", COMPONENT)
+                        AppLogger.logDetail(AppLogger.MODULE_PARSE, "Spider", result.spider?.take(50) ?: "无", COMPONENT)
+
+                        val tvBoxSourceId = url
+                        val defaultSiteId = result.sources.firstOrNull()?.id
+                        AppLogger.logDetail(AppLogger.MODULE_PARSE, "TvBoxSource ID", tvBoxSourceId, COMPONENT)
+                        AppLogger.logDetail(AppLogger.MODULE_PARSE, "默认站点ID", defaultSiteId, COMPONENT)
+
+                        // 输出前5个站点信息
+                        result.sources.take(5).forEachIndexed { index, source ->
+                            val typeDesc = AppLogger.getSiteTypeDescription(source.type)
+                            AppLogger.d(AppLogger.MODULE_PARSE, "  站点${index + 1}: ${source.name} ($typeDesc)", COMPONENT)
+                            AppLogger.d(AppLogger.MODULE_PARSE, "    API: ${source.api?.take(60) ?: "无"}", COMPONENT)
+                        }
+                        if (result.sources.size > 5) {
+                            AppLogger.d(AppLogger.MODULE_PARSE, "  ... 还有 ${result.sources.size - 5} 个站点", COMPONENT)
+                        }
+
+                        // 统计站点类型
+                        val typeStats = result.sources.groupBy { it.type }.mapValues { it.value.size }
+                        AppLogger.i(AppLogger.MODULE_PARSE, "【站点类型统计】", COMPONENT)
+                        typeStats.forEach { (type, count) ->
+                            val typeDesc = AppLogger.getSiteTypeDescription(type)
+                            AppLogger.d(AppLogger.MODULE_PARSE, "  $typeDesc: $count 个", COMPONENT)
+                        }
+
+                        // 保存数据
                         databaseHelper.saveTvBoxSource(
                             TvBoxSourceEntity(
                                 id = tvBoxSourceId,
@@ -119,17 +166,13 @@ class VideoRepositoryImpl @Inject constructor(
                                 isCurrent = true
                             )
                         )
-                        
-                        // 确保只有当前TvBoxSource被标记为isCurrent
                         databaseHelper.setCurrentTvBoxSource(tvBoxSourceId)
-                        
-                        // 步骤3.2: 保存站点列表到数据库
                         databaseHelper.saveSites(result.sources, tvBoxSourceId)
-                        
-                        // 步骤3.3: 更新当前站点ID
                         databaseHelper.updateCurrentSiteId(tvBoxSourceId, defaultSiteId)
-                        
-                        // 返回配置结果（videos为空，因为这是配置解析，不是视频解析）
+
+                        AppLogger.i(AppLogger.MODULE_DB, "配置源和 ${result.sources.size} 个站点已保存", COMPONENT)
+                        AppLogger.logEnd(AppLogger.MODULE_PARSE, "解析视频列表", true, COMPONENT)
+
                         ParseResult(
                             sourceUrl = fullUrl,
                             videos = emptyList(),
@@ -138,40 +181,56 @@ class VideoRepositoryImpl @Inject constructor(
                             isConfig = true
                         )
                     }
-                    // 【分支2】视频内容解析结果
-                    // 触发场景: 解析站点API URL时（如切换站点、刷新视频列表）
+
                     is ParsingResult.Content -> {
-                        // 获取当前TvBoxSource和站点ID
                         val currentTvBoxSource = tvBoxSourceDao.getCurrentSourceSync()
                         val tvBoxSourceId = currentTvBoxSource?.id ?: "default"
-                        Log.d(TAG, "【内容解析】当前TvBoxSource: $tvBoxSourceId")
-                        
-                        // sourceId参数优先，否则使用当前TvBoxSource的currentSiteId
+
                         val siteId = sourceId ?: currentTvBoxSource?.currentSiteId ?: run {
-                            Log.e(TAG, "【错误】无法确定站点ID，解析终止。sourceId参数: $sourceId, currentSiteId: ${currentTvBoxSource?.currentSiteId}")
+                            AppLogger.e(AppLogger.MODULE_PARSE, "【错误】无法确定站点ID", COMPONENT)
+                            AppLogger.logDetail(AppLogger.MODULE_PARSE, "sourceId参数", sourceId, COMPONENT)
+                            AppLogger.logDetail(AppLogger.MODULE_PARSE, "currentSiteId", currentTvBoxSource?.currentSiteId, COMPONENT)
+                            AppLogger.logEnd(AppLogger.MODULE_PARSE, "解析视频列表", false, COMPONENT)
                             return@withContext null
                         }
-                        Log.d(TAG, "【内容解析】使用站点ID: $siteId")
-                        
+
                         val parseResult = result.result.copy(sourceUrl = fullUrl)
-                        Log.i(TAG, "【内容解析】成功解析 ${parseResult.videos.size} 个视频，${parseResult.categories.size} 个分类，站点ID: $siteId")
-                        
-                        // 显示前几个视频信息
-                        parseResult.videos.take(3).forEach { video ->
-                            Log.d(TAG, "【视频信息】标题: ${video.title}, 分类: ${video.category}, URL: ${video.url}")
+
+                        AppLogger.i(AppLogger.MODULE_PARSE, "【内容解析成功】", COMPONENT)
+                        AppLogger.logDetail(AppLogger.MODULE_PARSE, "视频数量", parseResult.videos.size, COMPONENT)
+                        AppLogger.logDetail(AppLogger.MODULE_PARSE, "分类数量", parseResult.categories.size, COMPONENT)
+                        AppLogger.logDetail(AppLogger.MODULE_PARSE, "站点ID", siteId, COMPONENT)
+
+                        // 输出分类信息
+                        if (parseResult.categories.isNotEmpty()) {
+                            AppLogger.d(AppLogger.MODULE_PARSE, "分类列表: ${parseResult.categories.map { it.name }}", COMPONENT)
+                        }
+
+                        // 输出前3个视频信息
+                        parseResult.videos.take(3).forEachIndexed { index, video ->
+                            AppLogger.d(AppLogger.MODULE_PARSE, "  视频${index + 1}: ${video.title}", COMPONENT)
                         }
                         if (parseResult.videos.size > 3) {
-                            Log.d(TAG, "【视频信息】... 还有 ${parseResult.videos.size - 3} 个视频")
+                            AppLogger.d(AppLogger.MODULE_PARSE, "  ... 还有 ${parseResult.videos.size - 3} 个视频", COMPONENT)
                         }
-                        
-                        // 步骤3: 保存视频到数据库
+
+                        // 保存数据
                         databaseHelper.saveVideos(parseResult.videos, tvBoxSourceId, siteId)
-                        
+                        AppLogger.i(AppLogger.MODULE_DB, "${parseResult.videos.size} 个视频已保存", COMPONENT)
+                        AppLogger.logEnd(AppLogger.MODULE_PARSE, "解析视频列表", true, COMPONENT)
+
                         parseResult
                     }
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "【解析失败】URL: $url, 错误: ${e.message}", e)
+                AppLogger.logError(
+                    AppLogger.MODULE_PARSE,
+                    "解析视频列表",
+                    e,
+                    mapOf("URL" to fullUrl, "耗时" to "${System.currentTimeMillis() - startTime}ms"),
+                    COMPONENT
+                )
+                AppLogger.logEnd(AppLogger.MODULE_PARSE, "解析视频列表", false, COMPONENT)
                 null
             }
         }
@@ -247,44 +306,37 @@ class VideoRepositoryImpl @Inject constructor(
 
     /**
      * 解析视频详情页
-     * 
+     *
      * 【调用场景】
      * - VideoDetailFragment → VideoDetailViewModel → parseVideoDetail()
-     * 
+     *
      * 【流程】
-     * 1. 网络请求获取详情页HTML
-     * 2. 使用HtmlParser解析视频信息（标题、播放URL、描述等）
-     * 3. 保存到数据库（如果当前有TvBoxSource和站点）
-     * 
-     * 【注意】
-     * - 使用HTML解析策略，不支持JSON格式的详情页
-     * - 如果当前没有TvBoxSource，视频不会保存到数据库
+     * 1. 获取当前站点信息
+     * 2. 根据站点类型选择解析方式：
+     *    - JSON 站点（type=1）：使用 CMS API 详情接口
+     *    - 其他站点：使用 HTML 解析
+     * 3. 保存到数据库
+     *
+     * @param videoUrl 视频页面URL 或 视频ID
      */
     override suspend fun parseVideoDetail(videoUrl: String): Video? {
         return withContext(Dispatchers.IO) {
             try {
                 Log.d(TAG, "【解析详情】开始解析视频详情: $videoUrl")
-                
-                // 步骤1: 网络请求
-                val html = videoApiService.getPage(videoUrl)
-                
-                // 步骤2: HTML解析
-                val video = htmlParser.parseVideoDetail(html, videoUrl)
-                
-                // 步骤3: 保存到数据库（可选）
+
                 val currentTvBoxSource = databaseHelper.getCurrentTvBoxSourceSync()
-                val tvBoxSourceId = currentTvBoxSource?.id
                 val siteId = currentTvBoxSource?.currentSiteId
-                if (!tvBoxSourceId.isNullOrBlank() && !siteId.isNullOrBlank()) {
-                    val videoEntity = video.toEntity(tvBoxSourceId, siteId)
-                    videoDao.insertVideo(videoEntity)
-                    Log.d(TAG, "【数据库保存】视频详情已保存: ${video.title}")
-                } else {
-                    Log.w(TAG, "【警告】当前没有TvBoxSource，视频详情未保存到数据库")
+
+                if (siteId != null) {
+                    val site = databaseHelper.getSiteById(siteId)
+                    if (site != null && cmsApiHelper.isJsonSite(site)) {
+                        // JSON 站点使用 CMS API 获取详情
+                        return@withContext fetchVideoDetailFromCmsApi(videoUrl, site, currentTvBoxSource)
+                    }
                 }
-                
-                Log.d(TAG, "【解析详情】成功: ${video.title}")
-                video
+
+                // 非 JSON 站点使用 HTML 解析
+                return@withContext parseVideoDetailFromHtml(videoUrl, currentTvBoxSource)
             } catch (e: Exception) {
                 Log.e(TAG, "【解析详情】失败: $videoUrl", e)
                 null
@@ -293,35 +345,244 @@ class VideoRepositoryImpl @Inject constructor(
     }
 
     /**
+     * 使用 CMS API 获取视频详情
+     *
+     * 【适用场景】
+     * - JSON 类型站点（type=1）
+     *
+     * 【API 格式】
+     * {api}?ac=detail&ids={videoId}
+     */
+    private suspend fun fetchVideoDetailFromCmsApi(
+        videoId: String,
+        site: SiteEntity,
+        tvBoxSource: TvBoxSourceEntity?
+    ): Video? {
+        try {
+            // 构建详情 API URL
+            val detailUrl = cmsApiHelper.buildVideoDetailUrl(site, videoId)
+            Log.d(TAG, "【CMS详情API】请求URL: $detailUrl")
+
+            // 网络请求
+            val content = videoApiService.getPage(detailUrl)
+
+            // 使用解析策略工厂解析（会自动使用 CmsJsonParsingStrategy）
+            val result = parsingStrategyFactory.parse(content, detailUrl)
+
+            if (result is ParsingResult.Content) {
+                val video = result.result.videos.firstOrNull()
+                if (video != null) {
+                    // 保存到数据库
+                    saveVideoToDatabase(video, tvBoxSource)
+                    Log.i(TAG, "【CMS详情API】解析成功: ${video.title}, 有播放URL: ${video.hasPlayUrl()}")
+                    return video
+                }
+            }
+
+            Log.w(TAG, "【CMS详情API】解析结果为空")
+            return null
+        } catch (e: Exception) {
+            Log.e(TAG, "【CMS详情API】请求失败: ${e.message}", e)
+            return null
+        }
+    }
+
+    /**
+     * 使用 HTML 解析视频详情
+     *
+     * 【适用场景】
+     * - 非 JSON 类型站点
+     * - CMS API 获取失败时的备用方案
+     */
+    private suspend fun parseVideoDetailFromHtml(
+        videoUrl: String,
+        tvBoxSource: TvBoxSourceEntity?
+    ): Video? {
+        try {
+            val html = videoApiService.getPage(videoUrl)
+            val video = htmlParser.parseVideoDetail(html, videoUrl)
+
+            // 保存到数据库
+            saveVideoToDatabase(video, tvBoxSource)
+
+            Log.d(TAG, "【HTML详情解析】成功: ${video.title}")
+            return video
+        } catch (e: Exception) {
+            Log.e(TAG, "【HTML详情解析】失败: $videoUrl", e)
+            return null
+        }
+    }
+
+    /**
+     * 保存视频到数据库
+     */
+    private suspend fun saveVideoToDatabase(video: Video, tvBoxSource: TvBoxSourceEntity?) {
+        val tvBoxSourceId = tvBoxSource?.id
+        val siteId = tvBoxSource?.currentSiteId
+        if (!tvBoxSourceId.isNullOrBlank() && !siteId.isNullOrBlank()) {
+            val videoEntity = video.toEntity(tvBoxSourceId, siteId)
+            videoDao.insertVideo(videoEntity)
+            Log.d(TAG, "【数据库保存】视频已保存: ${video.title}")
+        } else {
+            Log.w(TAG, "【警告】当前没有TvBoxSource，视频未保存到数据库")
+        }
+    }
+
+    /**
      * 搜索视频
-     * 
+     *
      * 【调用场景】
      * - VideoListViewModel.searchVideos() → searchVideos()
-     * 
+     *
      * 【流程】
-     * 1. 构建搜索URL（使用默认搜索URL + 关键词）
-     * 2. 网络请求获取搜索结果HTML
-     * 3. 使用HtmlParser解析搜索结果
-     * 
-     * 【注意】
-     * - 使用固定的 DEFAULT_SEARCH_URL，可能不适用于所有站点
-     * - 关键词会进行URL编码
+     * 1. 获取当前站点信息
+     * 2. 检查站点是否支持搜索
+     * 3. 根据站点类型选择搜索方式：
+     *    - JSON 站点：使用 CMS API 搜索接口
+     *    - 其他站点：使用 HTML 解析
+     * 4. 返回搜索结果
+     *
+     * @param keyword 搜索关键词
+     * @param page 页码
+     * @return 搜索结果，包含视频列表
      */
     override suspend fun searchVideos(keyword: String, page: Int): ParseResult? {
         return withContext(Dispatchers.IO) {
             try {
-                // 步骤1: URL编码关键词
-                val encodedKeyword = java.net.URLEncoder.encode(keyword, UTF_8_ENCODING)
-                val searchUrl = "$DEFAULT_SEARCH_URL?wd=$encodedKeyword&page=$page"
-                Log.d(TAG, "【搜索】关键词: $keyword, URL: $searchUrl")
-                
-                // 步骤2: 网络请求
-                val html = videoApiService.getPage(searchUrl)
-                
-                // 步骤3: HTML解析搜索结果
-                htmlParser.parseSearchResults(html, searchUrl, keyword)
+                Log.d(TAG, "【搜索】关键词: $keyword, 页码: $page")
+
+                val currentTvBoxSource = databaseHelper.getCurrentTvBoxSourceSync()
+                val siteId = currentTvBoxSource?.currentSiteId
+
+                if (siteId != null) {
+                    val site = databaseHelper.getSiteById(siteId)
+                    if (site != null) {
+                        // 检查站点是否支持搜索
+                        if (!cmsApiHelper.isSearchable(site)) {
+                            Log.w(TAG, "【搜索】当前站点不支持搜索: ${site.name}")
+                            return@withContext null
+                        }
+
+                        // JSON 站点使用 CMS API 搜索
+                        if (cmsApiHelper.isJsonSite(site)) {
+                            return@withContext searchFromCmsApi(keyword, page, site)
+                        }
+                    }
+                }
+
+                // 非 JSON 站点使用默认搜索URL
+                return@withContext searchFromDefaultUrl(keyword, page)
             } catch (e: Exception) {
                 Log.e(TAG, "【搜索】失败: $keyword", e)
+                null
+            }
+        }
+    }
+
+    /**
+     * 使用 CMS API 搜索视频
+     *
+     * 【API 格式】
+     * {api}?ac=videolist&wd={关键词}&pg={页码}
+     */
+    private suspend fun searchFromCmsApi(
+        keyword: String,
+        page: Int,
+        site: SiteEntity
+    ): ParseResult? {
+        try {
+            // 构建搜索 URL
+            val searchUrl = cmsApiHelper.buildSearchUrl(site, keyword, page)
+            if (searchUrl == null) {
+                Log.w(TAG, "【CMS搜索】站点不支持搜索: ${site.name}")
+                return null
+            }
+            Log.d(TAG, "【CMS搜索】请求URL: $searchUrl")
+
+            // 网络请求
+            val content = videoApiService.getPage(searchUrl)
+
+            // 使用解析策略工厂解析
+            val result = parsingStrategyFactory.parse(content, searchUrl)
+
+            return if (result is ParsingResult.Content) {
+                Log.i(TAG, "【CMS搜索】成功，找到 ${result.result.videos.size} 个视频")
+                result.result
+            } else {
+                Log.w(TAG, "【CMS搜索】结果不是内容类型")
+                null
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "【CMS搜索】请求失败: ${e.message}", e)
+            return null
+        }
+    }
+
+    /**
+     * 使用默认搜索URL搜索视频（HTML解析）
+     *
+     * 【适用场景】
+     * - 非 JSON 类型站点
+     * - 没有配置站点时
+     */
+    private suspend fun searchFromDefaultUrl(keyword: String, page: Int): ParseResult? {
+        try {
+            val encodedKeyword = java.net.URLEncoder.encode(keyword, UTF_8_ENCODING)
+            val searchUrl = "$DEFAULT_SEARCH_URL?wd=$encodedKeyword&page=$page"
+            Log.d(TAG, "【HTML搜索】请求URL: $searchUrl")
+
+            val html = videoApiService.getPage(searchUrl)
+            return htmlParser.parseSearchResults(html, searchUrl, keyword)
+        } catch (e: Exception) {
+            Log.e(TAG, "【HTML搜索】请求失败: ${e.message}", e)
+            return null
+        }
+    }
+
+    /**
+     * 按分类获取视频列表
+     *
+     * 【调用场景】
+     * - 选择分类后获取该分类下的视频
+     *
+     * 【流程】
+     * 1. 获取当前站点信息
+     * 2. 构建分类视频列表 URL
+     * 3. 请求并解析数据
+     *
+     * @param categoryId 分类ID
+     * @param page 页码
+     * @return 解析结果
+     */
+    suspend fun fetchVideosByCategory(categoryId: String, page: Int = 1): ParseResult? {
+        return withContext(Dispatchers.IO) {
+            try {
+                Log.d(TAG, "【分类视频】分类ID: $categoryId, 页码: $page")
+
+                val currentTvBoxSource = databaseHelper.getCurrentTvBoxSourceSync()
+                val siteId = currentTvBoxSource?.currentSiteId ?: return@withContext null
+                val site = databaseHelper.getSiteById(siteId) ?: return@withContext null
+
+                if (cmsApiHelper.isJsonSite(site)) {
+                    // 构建分类视频列表 URL
+                    val listUrl = cmsApiHelper.buildVideoListUrl(site, categoryId, page)
+                    Log.d(TAG, "【分类视频】请求URL: $listUrl")
+
+                    val content = videoApiService.getPage(listUrl)
+                    val result = parsingStrategyFactory.parse(content, listUrl)
+
+                    if (result is ParsingResult.Content) {
+                        // 保存视频到数据库
+                        val tvBoxSourceId = currentTvBoxSource.id
+                        databaseHelper.saveVideos(result.result.videos, tvBoxSourceId, siteId)
+                        Log.i(TAG, "【分类视频】成功，找到 ${result.result.videos.size} 个视频")
+                        return@withContext result.result
+                    }
+                }
+
+                null
+            } catch (e: Exception) {
+                Log.e(TAG, "【分类视频】请求失败: ${e.message}", e)
                 null
             }
         }

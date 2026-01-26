@@ -24,6 +24,7 @@ import com.nedhuo.customtv.domain.model.VideoCategory
 import com.nedhuo.customtv.presentation.adapter.VideoAdapter
 import com.nedhuo.customtv.presentation.viewmodel.VideoListUiState
 import com.nedhuo.customtv.presentation.viewmodel.VideoListViewModel
+import com.nedhuo.customtv.util.AppLogger
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
@@ -98,12 +99,13 @@ class HomeFragment : Fragment() {
      * 
      * 【功能】
      * - 显示当前配置源下的所有启用站点列表
+     * - 自动过滤掉不支持的站点（Spider/JS 类型需要 jar 支持）
      * - 用户可以选择切换站点
      * - 切换站点后会自动解析站点数据
      */
     private fun showSourceSelectionDialog() {
-        val sites = viewModel.availableSitesForCurrentTvBoxSource.value
-        if (sites.isEmpty()) {
+        val allSites = viewModel.availableSitesForCurrentTvBoxSource.value
+        if (allSites.isEmpty()) {
             com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
                 .setTitle("没有可用站点")
                 .setMessage("当前配置源下没有启用的站点，请前往设置页面添加或启用站点")
@@ -115,16 +117,52 @@ class HomeFragment : Fragment() {
                 .show()
             return
         }
+
+        // 过滤掉不支持的站点
+        val supportedSites = allSites.filter { site ->
+            val (canParse, _) = AppLogger.checkSiteParsable(
+                siteType = site.type,
+                apiUrl = site.api,
+                baseUrl = site.baseUrl
+            )
+            canParse
+        }
+
+        val unsupportedCount = allSites.size - supportedSites.size
+
+        if (supportedSites.isEmpty()) {
+            val message = if (unsupportedCount > 0) {
+                "当前配置源下有 ${allSites.size} 个站点，但全部是 Spider/JS 类型，需要 jar 支持，暂不可用"
+            } else {
+                "当前配置源下没有可用的站点"
+            }
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+                .setTitle("没有可用站点")
+                .setMessage(message)
+                .setPositiveButton("去设置") { dialog, _ ->
+                    dialog.dismiss()
+                    findNavController().navigate(R.id.settingsFragment)
+                }
+                .setNegativeButton("取消", null)
+                .show()
+            return
+        }
+
+        val dialogTitle = if (unsupportedCount > 0) {
+            "切换站点（$unsupportedCount 个不支持）"
+        } else {
+            "切换站点"
+        }
         
-        val siteNames = sites.map { it.name }.toTypedArray()
+        val siteNames = supportedSites.map { it.name }.toTypedArray()
         val currentSite = viewModel.currentSource.value
-        val checkedItem = sites.indexOfFirst { it.id == currentSite?.id }.takeIf { it != -1 } ?: 0
+        val checkedItem = supportedSites.indexOfFirst { it.id == currentSite?.id }.takeIf { it != -1 } ?: 0
         
         com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
-            .setTitle("切换站点")
+            .setTitle(dialogTitle)
             .setMessage("选择要使用的站点，切换后会自动解析站点数据")
             .setSingleChoiceItems(siteNames, checkedItem) { dialog, which ->
-                val selectedSite = sites[which]
+                val selectedSite = supportedSites[which]
                 // 切换站点，会自动解析站点数据
                 viewModel.switchSource(selectedSite)
                 dialog.dismiss()

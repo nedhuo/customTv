@@ -19,7 +19,7 @@ import com.nedhuo.customtv.data.local.entity.*
         DownloadEntity::class,
         PlaybackHistoryEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -237,6 +237,29 @@ abstract class CustomTvDatabase : RoomDatabase() {
                 database.execSQL("DROP TABLE IF EXISTS `app_config`")
                 database.execSQL("DROP TABLE IF EXISTS `videos`")
                 database.execSQL("ALTER TABLE `videos_new` RENAME TO `videos`")
+            }
+        }
+
+        /**
+         * Migration from version 4 to 5
+         * 为 videos 表添加视频详情字段
+         * - playFrom: 播放线路来源
+         * - remarks: 备注信息（如：更新至第X集）
+         * - year: 年份
+         * - area: 地区
+         * - actor: 演员
+         * - director: 导演
+         * - score: 评分
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE `videos` ADD COLUMN `playFrom` TEXT")
+                database.execSQL("ALTER TABLE `videos` ADD COLUMN `remarks` TEXT")
+                database.execSQL("ALTER TABLE `videos` ADD COLUMN `year` TEXT")
+                database.execSQL("ALTER TABLE `videos` ADD COLUMN `area` TEXT")
+                database.execSQL("ALTER TABLE `videos` ADD COLUMN `actor` TEXT")
+                database.execSQL("ALTER TABLE `videos` ADD COLUMN `director` TEXT")
+                database.execSQL("ALTER TABLE `videos` ADD COLUMN `score` TEXT")
             }
         }
     }

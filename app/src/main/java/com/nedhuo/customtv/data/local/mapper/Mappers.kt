@@ -13,7 +13,14 @@ object VideoMapper {
         description = description,
         category = category,
         playUrl = playUrl,
+        playFrom = playFrom,
         sourceUrl = "",
+        remarks = remarks,
+        year = year,
+        area = area,
+        actor = actor,
+        director = director,
+        score = score,
         createdAt = createdAt
     )
 
@@ -28,6 +35,13 @@ object VideoMapper {
         description = description,
         category = category,
         playUrl = playUrl,
+        playFrom = playFrom,
+        remarks = remarks,
+        year = year,
+        area = area,
+        actor = actor,
+        director = director,
+        score = score,
         createdAt = createdAt,
         updatedAt = System.currentTimeMillis()
     )

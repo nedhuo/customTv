@@ -112,18 +112,43 @@ class VideoSourceRepositoryImpl @Inject constructor(
     }
 
     override suspend fun updateCurrentSource(id: String) {
-        Log.i(TAG, "【更新当前站点】开始更新当前站点ID: $id")
-        val currentSource = tvBoxSourceDao.getCurrentSourceSync()
-        val tvBoxSourceId = if (currentSource == null) {
-            Log.w(TAG, "【更新当前站点】当前没有TvBoxSource，创建本地占位源")
-            ensureLocalTvBoxSourceExists()
-            LOCAL_TVBOX_SOURCE_ID
-        } else {
-            currentSource.id
+        Log.i(TAG, "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+        Log.i(TAG, "【更新当前站点】开始更新")
+        Log.i(TAG, "  新站点ID: $id")
+        
+        try {
+            val currentTvBoxSource = tvBoxSourceDao.getCurrentSourceSync()
+            Log.d(TAG, "【更新当前站点】当前TvBoxSource: ${currentTvBoxSource?.id ?: "null"}")
+            Log.d(TAG, "  名称: ${currentTvBoxSource?.name ?: "无"}")
+            Log.d(TAG, "  配置URL: ${currentTvBoxSource?.configUrl ?: "无"}")
+            Log.d(TAG, "  当前站点ID: ${currentTvBoxSource?.currentSiteId ?: "无"}")
+            
+            val tvBoxSourceId = if (currentTvBoxSource == null) {
+                Log.w(TAG, "【更新当前站点】当前没有TvBoxSource，创建本地占位源")
+                ensureLocalTvBoxSourceExists()
+                LOCAL_TVBOX_SOURCE_ID
+            } else {
+                currentTvBoxSource.id
+            }
+            
+            Log.d(TAG, "【更新当前站点】执行更新...")
+            Log.d(TAG, "  TvBoxSource ID: $tvBoxSourceId")
+            Log.d(TAG, "  新站点ID: $id")
+            
+            tvBoxSourceDao.updateCurrentSiteId(tvBoxSourceId, id)
+            
+            // 验证更新结果
+            val updatedTvBoxSource = tvBoxSourceDao.getCurrentSourceSync()
+            Log.i(TAG, "【更新当前站点】更新完成")
+            Log.i(TAG, "  更新后的站点ID: ${updatedTvBoxSource?.currentSiteId}")
+            Log.i(TAG, "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+        } catch (e: Exception) {
+            Log.e(TAG, "【更新当前站点】更新失败!")
+            Log.e(TAG, "  错误类型: ${e.javaClass.simpleName}")
+            Log.e(TAG, "  错误信息: ${e.message}")
+            Log.e(TAG, "【详细堆栈】", e)
+            throw e
         }
-        Log.d(TAG, "【更新当前站点】TvBoxSource ID: $tvBoxSourceId, 新站点ID: $id")
-        tvBoxSourceDao.updateCurrentSiteId(tvBoxSourceId, id)
-        Log.i(TAG, "【更新当前站点】更新完成")
     }
 
     override fun getEnabledSitesForCurrentTvBoxSource(): Flow<List<VideoSource>> {

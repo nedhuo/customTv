@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.nedhuo.customtv.domain.model.*
 import com.nedhuo.customtv.domain.repository.VideoRepository
 import com.nedhuo.customtv.domain.repository.VideoSourceRepository
+import com.nedhuo.customtv.util.AppLogger
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -56,6 +57,11 @@ class VideoListViewModel @Inject constructor(
     private val videoRepository: VideoRepository,
     private val videoSourceRepository: VideoSourceRepository
 ) : ViewModel() {
+
+    companion object {
+        private const val TAG = "VideoListViewModel"
+        private const val COMPONENT = "VideoListVM"
+    }
 
     // UI状态（加载中/成功/错误）
     private val _uiState = MutableStateFlow<VideoListUiState>(VideoListUiState.Idle)
@@ -296,16 +302,51 @@ class VideoListViewModel @Inject constructor(
      * - 解析结果会保存到数据库，下次切换回来时直接显示
      */
     fun switchSource(source: VideoSource) {
-        android.util.Log.i("VideoListViewModel", "【切换站点】开始切换站点: ${source.name}, ID: ${source.id}")
+        AppLogger.logStart(AppLogger.MODULE_SOURCE, "切换站点 (首页)", COMPONENT)
+        AppLogger.logSiteInfo(
+            siteName = source.name,
+            siteId = source.id,
+            siteType = source.type,
+            apiUrl = source.api,
+            baseUrl = source.baseUrl,
+            component = COMPONENT
+        )
+        AppLogger.logDetail(AppLogger.MODULE_SOURCE, "可搜索", source.searchable, COMPONENT)
+
+        // 检查站点是否可解析
+        val (canParse, reason) = AppLogger.checkSiteParsable(
+            siteType = source.type,
+            apiUrl = source.api,
+            baseUrl = source.baseUrl
+        )
+
+        if (!canParse) {
+            AppLogger.w(AppLogger.MODULE_SOURCE, "【站点不支持】$reason", COMPONENT)
+            AppLogger.logEnd(AppLogger.MODULE_SOURCE, "切换站点 (首页)", false, COMPONENT)
+            _uiState.value = VideoListUiState.Error("该站点暂不支持解析: $reason")
+            return
+        }
+        
         viewModelScope.launch {
-            // 步骤1: 更新数据库中的当前站点ID
-            android.util.Log.d("VideoListViewModel", "【切换站点】更新数据库中的当前站点ID")
-            videoSourceRepository.updateCurrentSource(source.id)
-            android.util.Log.d("VideoListViewModel", "【切换站点】数据库更新完成")
-            
-            // 步骤2: 切换站点后，自动解析该站点的数据
-            android.util.Log.d("VideoListViewModel", "【切换站点】开始解析新站点数据")
-            parseCurrentSiteData()
+            try {
+                // 步骤1: 更新数据库中的当前站点ID
+                AppLogger.logStep(AppLogger.MODULE_SOURCE, 1, "更新数据库中的当前站点ID", COMPONENT)
+                videoSourceRepository.updateCurrentSource(source.id)
+                
+                // 步骤2: 切换站点后，自动解析该站点的数据
+                AppLogger.logStep(AppLogger.MODULE_SOURCE, 2, "开始解析新站点数据", COMPONENT)
+                parseCurrentSiteData()
+                AppLogger.logEnd(AppLogger.MODULE_SOURCE, "切换站点 (首页)", true, COMPONENT)
+            } catch (e: Exception) {
+                AppLogger.logError(
+                    AppLogger.MODULE_SOURCE,
+                    "切换站点 (首页)",
+                    e,
+                    mapOf("站点名称" to source.name, "站点ID" to source.id),
+                    COMPONENT
+                )
+                _uiState.value = VideoListUiState.Error("切换站点失败: ${e.message}")
+            }
         }
     }
     
@@ -337,61 +378,106 @@ class VideoListViewModel @Inject constructor(
      * - 解析完成后自动重置标志
      */
     private suspend fun parseCurrentSiteData() {
-        android.util.Log.d("VideoListViewModel", "【解析站点数据】开始解析当前站点数据")
+        AppLogger.logStart(AppLogger.MODULE_PARSE, "解析当前站点数据", COMPONENT)
         
         // 防止重复解析
         if (isParsing) {
-            android.util.Log.w("VideoListViewModel", "【解析站点数据】正在解析中，跳过重复请求")
+            AppLogger.w(AppLogger.MODULE_PARSE, "正在解析中，跳过重复请求", COMPONENT)
             return
         }
         
         // 步骤1: 获取当前站点
-        android.util.Log.d("VideoListViewModel", "【解析站点数据】获取当前站点信息")
-        val currentSource = videoSourceRepository.getCurrentSource().firstOrNull()
+        AppLogger.logStep(AppLogger.MODULE_PARSE, 1, "获取当前站点信息", COMPONENT)
+        val currentSource: VideoSource?
+        try {
+            currentSource = videoSourceRepository.getCurrentSource().firstOrNull()
+        } catch (e: Exception) {
+            AppLogger.logError(AppLogger.MODULE_PARSE, "获取当前站点", e, component = COMPONENT)
+            _uiState.value = VideoListUiState.Error("获取当前站点失败: ${e.message}")
+            return
+        }
+        
         if (currentSource == null) {
-            android.util.Log.e("VideoListViewModel", "【解析站点数据】错误：当前没有选中的站点")
-            _uiState.value = VideoListUiState.Error("当前没有选中的站点")
+            AppLogger.e(AppLogger.MODULE_PARSE, "【错误】当前没有选中的站点", COMPONENT)
+            AppLogger.e(AppLogger.MODULE_PARSE, "  可能原因:", COMPONENT)
+            AppLogger.e(AppLogger.MODULE_PARSE, "  1. 数据库中没有站点数据", COMPONENT)
+            AppLogger.e(AppLogger.MODULE_PARSE, "  2. TvBoxSource的currentSiteId为空", COMPONENT)
+            AppLogger.e(AppLogger.MODULE_PARSE, "  3. 配置源未正确解析", COMPONENT)
+            _uiState.value = VideoListUiState.Error("当前没有选中的站点，请先在设置页面添加配置源")
             return
         }
-        android.util.Log.d("VideoListViewModel", "【解析站点数据】当前站点: ${currentSource.name}, ID: ${currentSource.id}")
         
-        // 步骤2: 确定解析URL
-        // 优先使用 api 字段，如果没有则使用 baseUrl
+        // 记录站点信息
+        AppLogger.logSiteInfo(
+            siteName = currentSource.name,
+            siteId = currentSource.id,
+            siteType = currentSource.type,
+            apiUrl = currentSource.api,
+            baseUrl = currentSource.baseUrl,
+            component = COMPONENT
+        )
+
+        // 步骤2: 检查站点是否可解析
+        AppLogger.logStep(AppLogger.MODULE_PARSE, 2, "检查站点可解析性", COMPONENT)
+        val (canParse, reason) = AppLogger.checkSiteParsable(
+            siteType = currentSource.type,
+            apiUrl = currentSource.api,
+            baseUrl = currentSource.baseUrl
+        )
+
+        if (!canParse) {
+            AppLogger.e(AppLogger.MODULE_PARSE, "【站点不支持】$reason", COMPONENT)
+            AppLogger.logEnd(AppLogger.MODULE_PARSE, "解析当前站点数据", false, COMPONENT)
+            _uiState.value = VideoListUiState.Error("该站点暂不支持解析: $reason")
+            return
+        }
+        
+        // 步骤3: 确定解析URL
         val parseUrl = currentSource.api ?: currentSource.baseUrl
-        android.util.Log.d("VideoListViewModel", "【解析站点数据】解析URL: $parseUrl (api: ${currentSource.api}, baseUrl: ${currentSource.baseUrl})")
+        AppLogger.logStep(AppLogger.MODULE_PARSE, 3, "确定解析URL", COMPONENT)
+        AppLogger.logDetail(AppLogger.MODULE_PARSE, "最终解析URL", parseUrl, COMPONENT)
         
-        if (parseUrl.isBlank()) {
-            android.util.Log.e("VideoListViewModel", "【解析站点数据】错误：站点URL为空")
-            _uiState.value = VideoListUiState.Error("站点URL为空，无法解析")
-            return
-        }
-        
-        // 步骤3: 设置解析标志和UI状态
+        // 步骤4: 设置解析标志和UI状态
         isParsing = true
         _uiState.value = VideoListUiState.Loading
-        android.util.Log.d("VideoListViewModel", "【解析站点数据】设置解析标志，UI状态: Loading")
+        AppLogger.logStep(AppLogger.MODULE_PARSE, 4, "开始网络请求和解析", COMPONENT)
         
         try {
-            // 步骤4: 调用解析接口
-            // 会根据站点URL返回的内容格式自动选择合适的解析策略
-            android.util.Log.i("VideoListViewModel", "【解析站点数据】开始调用解析接口")
             val result = videoRepository.parseVideoList(parseUrl, page = 1, sourceId = currentSource.id)
             
             if (result != null) {
-                android.util.Log.i("VideoListViewModel", "【解析站点数据】解析成功，视频数量: ${result.videos.size}, 分类数量: ${result.categories.size}")
-                // 步骤5: 处理解析结果（更新UI状态）
+                AppLogger.i(AppLogger.MODULE_PARSE, "【解析成功】", COMPONENT)
+                AppLogger.logDetail(AppLogger.MODULE_PARSE, "视频数量", result.videos.size, COMPONENT)
+                AppLogger.logDetail(AppLogger.MODULE_PARSE, "分类数量", result.categories.size, COMPONENT)
+                AppLogger.logDetail(AppLogger.MODULE_PARSE, "是否为配置", result.isConfig, COMPONENT)
+                
+                // 步骤5: 处理解析结果
+                AppLogger.logStep(AppLogger.MODULE_PARSE, 5, "处理解析结果", COMPONENT)
                 handleParseResult(result, page = 1)
+                AppLogger.logEnd(AppLogger.MODULE_PARSE, "解析当前站点数据", true, COMPONENT)
             } else {
-                android.util.Log.e("VideoListViewModel", "【解析站点数据】解析失败，返回null")
-                _uiState.value = VideoListUiState.Error("解析站点数据失败")
+                AppLogger.e(AppLogger.MODULE_PARSE, "【解析失败】返回null", COMPONENT)
+                AppLogger.e(AppLogger.MODULE_PARSE, "  可能原因:", COMPONENT)
+                AppLogger.e(AppLogger.MODULE_PARSE, "  1. 网络请求失败（检查网络连接）", COMPONENT)
+                AppLogger.e(AppLogger.MODULE_PARSE, "  2. 内容格式无法识别（非JSON/非TvBox配置）", COMPONENT)
+                AppLogger.e(AppLogger.MODULE_PARSE, "  3. 站点返回错误页面", COMPONENT)
+                AppLogger.e(AppLogger.MODULE_PARSE, "  请在Logcat中过滤 'CustomTV' 查看详细日志", COMPONENT)
+                AppLogger.logEnd(AppLogger.MODULE_PARSE, "解析当前站点数据", false, COMPONENT)
+                _uiState.value = VideoListUiState.Error("解析站点数据失败，请在Logcat中查看详细日志 (过滤: CustomTV)")
             }
         } catch (e: Exception) {
-            android.util.Log.e("VideoListViewModel", "【解析站点数据】解析异常: ${e.message}", e)
+            AppLogger.logError(
+                AppLogger.MODULE_PARSE,
+                "解析当前站点数据",
+                e,
+                mapOf("站点" to currentSource.name, "URL" to parseUrl),
+                COMPONENT
+            )
             _uiState.value = VideoListUiState.Error("解析站点数据失败: ${e.message}")
         } finally {
             // 步骤6: 重置解析标志
             isParsing = false
-            android.util.Log.d("VideoListViewModel", "【解析站点数据】重置解析标志")
+            AppLogger.d(AppLogger.MODULE_PARSE, "重置解析标志", COMPONENT)
         }
     }
 

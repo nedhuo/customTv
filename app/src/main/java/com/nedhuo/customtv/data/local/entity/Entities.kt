@@ -25,6 +25,13 @@ data class VideoEntity(
     val description: String?,
     val category: String?,
     val playUrl: String?,
+    val playFrom: String? = null,
+    val remarks: String? = null,
+    val year: String? = null,
+    val area: String? = null,
+    val actor: String? = null,
+    val director: String? = null,
+    val score: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

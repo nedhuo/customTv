@@ -7,6 +7,7 @@ import com.nedhuo.customtv.domain.model.VideoSource
 import com.nedhuo.customtv.domain.repository.VideoSourceRepository
 import com.nedhuo.customtv.domain.usecase.*
 import com.nedhuo.customtv.presentation.service.ParsingService
+import com.nedhuo.customtv.util.AppLogger
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.*
@@ -41,6 +42,11 @@ class VideoSourceViewModel @Inject constructor(
     private val initializeDefaultSourceUseCase: InitializeDefaultSourceUseCase
 ) : ViewModel() {
 
+    companion object {
+        private const val TAG = "VideoSourceViewModel"
+        private const val COMPONENT = "VideoSourceVM"
+    }
+
     private val _uiState = MutableStateFlow<VideoSourceUiState>(VideoSourceUiState.Idle)
     val uiState: StateFlow<VideoSourceUiState> = _uiState.asStateFlow()
 
@@ -52,6 +58,24 @@ class VideoSourceViewModel @Inject constructor(
 
     private val _addSourceEvent = MutableSharedFlow<AddSourceEvent>()
     val addSourceEvent: SharedFlow<AddSourceEvent> = _addSourceEvent.asSharedFlow()
+
+    /**
+     * 当前配置源下的所有启用站点列表（响应式Flow）
+     *
+     * 【数据来源】
+     * VideoSourceRepository.getEnabledSitesForCurrentTvBoxSource() → 从数据库sites表获取当前配置源下的启用站点
+     *
+     * 【用途】
+     * - SettingsFragment 切换站点弹窗显示站点列表
+     *
+     * 【注意】
+     * - 只包含当前配置源（TvBoxSource）下的站点
+     * - 只包含已启用的站点
+     * - 当切换配置源时，此列表会自动更新
+     */
+    val availableSitesForCurrentTvBoxSource: StateFlow<List<VideoSource>> =
+        videoSourceRepository.getEnabledSitesForCurrentTvBoxSource()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
         loadSources()
@@ -184,15 +208,56 @@ class VideoSourceViewModel @Inject constructor(
      * 切换完成后会自动解析站点数据
      */
     fun switchSource(source: VideoSource) {
+        AppLogger.logStart(AppLogger.MODULE_SOURCE, "切换站点", COMPONENT)
+        AppLogger.logSiteInfo(
+            siteName = source.name,
+            siteId = source.id,
+            siteType = source.type,
+            apiUrl = source.api,
+            baseUrl = source.baseUrl,
+            component = COMPONENT
+        )
+
+        // 检查站点是否可解析
+        val (canParse, reason) = AppLogger.checkSiteParsable(
+            siteType = source.type,
+            apiUrl = source.api,
+            baseUrl = source.baseUrl
+        )
+
+        if (!canParse) {
+            AppLogger.w(AppLogger.MODULE_SOURCE, "【站点不支持】$reason", COMPONENT)
+            AppLogger.logEnd(AppLogger.MODULE_SOURCE, "切换站点", false, COMPONENT)
+            viewModelScope.launch {
+                _addSourceEvent.emit(
+                    AddSourceEvent.Error("该站点暂不支持解析: $reason")
+                )
+            }
+            return
+        }
+
         viewModelScope.launch {
             try {
                 // 1. 更新当前站点
+                AppLogger.logStep(AppLogger.MODULE_SOURCE, 1, "更新数据库中的当前站点", COMPONENT)
                 videoSourceRepository.updateCurrentSource(source.id)
+
                 // 2. 更新UI状态
+                AppLogger.logStep(AppLogger.MODULE_SOURCE, 2, "更新UI状态", COMPONENT)
                 _defaultSource.value = source
+
                 // 3. 触发解析站点数据
+                AppLogger.logStep(AppLogger.MODULE_SOURCE, 3, "启动解析服务", COMPONENT)
                 parseSource(source)
+                AppLogger.logEnd(AppLogger.MODULE_SOURCE, "切换站点", true, COMPONENT)
             } catch (e: Exception) {
+                AppLogger.logError(
+                    AppLogger.MODULE_SOURCE,
+                    "切换站点",
+                    e,
+                    mapOf("站点名称" to source.name, "站点ID" to source.id),
+                    COMPONENT
+                )
                 _addSourceEvent.emit(
                     AddSourceEvent.Error("切换站点失败: ${e.message}")
                 )
@@ -202,18 +267,72 @@ class VideoSourceViewModel @Inject constructor(
 
     /**
      * Parse video source in background service
+     *
+     * 【URL 选择逻辑】
+     * - Spider 类型（type=3）：优先使用 baseUrl（PHP 代理地址）
+     * - 其他类型：优先使用 api 字段
      */
     fun parseSource(source: VideoSource) {
+        // Spider 类型站点（type=3）优先使用 baseUrl
+        val parseUrl = if (source.type == 3) {
+            // Spider 类型：优先 baseUrl，其次 api（必须是 HTTP 格式）
+            source.baseUrl.takeIf { it.isNotBlank() && it.startsWith("http") }
+                ?: source.api?.takeIf { it.startsWith("http") }
+                ?: source.baseUrl
+        } else {
+            // 其他类型：优先 api，其次 baseUrl
+            source.api ?: source.baseUrl
+        }
+
+        AppLogger.logStart(AppLogger.MODULE_SERVICE, "启动解析服务", COMPONENT)
+        AppLogger.logSiteInfo(
+            siteName = source.name,
+            siteId = source.id,
+            siteType = source.type,
+            apiUrl = source.api,
+            baseUrl = source.baseUrl,
+            component = COMPONENT
+        )
+        AppLogger.logDetail(AppLogger.MODULE_SERVICE, "最终解析URL", parseUrl, COMPONENT)
+        if (source.type == 3) {
+            AppLogger.i(AppLogger.MODULE_SERVICE, "【Spider类型】使用 Spider 解析策略", COMPONENT)
+        }
+
+        // 再次检查 URL 有效性
+        if (parseUrl.isBlank()) {
+            AppLogger.e(AppLogger.MODULE_SERVICE, "【错误】解析URL为空，无法启动服务", COMPONENT)
+            AppLogger.logEnd(AppLogger.MODULE_SERVICE, "启动解析服务", false, COMPONENT)
+            return
+        }
+
+        // 检查 URL 格式（Spider 类型已在上面特殊处理）
+        if (!parseUrl.startsWith("http://") && !parseUrl.startsWith("https://")) {
+            AppLogger.e(AppLogger.MODULE_SERVICE, "【错误】解析URL不是HTTP格式: $parseUrl", COMPONENT)
+            AppLogger.logEnd(AppLogger.MODULE_SERVICE, "启动解析服务", false, COMPONENT)
+            return
+        }
+
         val intent = ParsingService.createParseIntent(
             context = context,
             sourceId = source.id,
             sourceName = source.name,
-            sourceUrl = source.baseUrl
+            sourceUrl = parseUrl,
+            sourceType = source.type ?: 1  // 传递站点类型
         )
 
-        // Start foreground service with WorkManager or directly
-        // For Android O+, we need to startForegroundService
-        context.startForegroundService(intent)
+        try {
+            context.startForegroundService(intent)
+            AppLogger.i(AppLogger.MODULE_SERVICE, "【成功】前台服务已启动", COMPONENT)
+            AppLogger.logEnd(AppLogger.MODULE_SERVICE, "启动解析服务", true, COMPONENT)
+        } catch (e: Exception) {
+            AppLogger.logError(
+                AppLogger.MODULE_SERVICE,
+                "启动解析服务",
+                e,
+                mapOf("URL" to parseUrl),
+                COMPONENT
+            )
+        }
     }
 
     /**

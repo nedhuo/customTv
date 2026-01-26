@@ -2,6 +2,11 @@ package com.nedhuo.customtv.domain.model
 
 /**
  * 视频数据模型
+ *
+ * 【用途说明】
+ * - 列表页展示：使用基础字段（id, title, thumbnailUrl, category, remarks）
+ * - 详情页展示：使用完整字段（包含 playFrom, playUrl, actor, director 等）
+ *
  * @param id 视频唯一标识
  * @param title 视频标题
  * @param url 视频页面 URL
@@ -9,8 +14,15 @@ package com.nedhuo.customtv.domain.model
  * @param duration 视频时长（毫秒）
  * @param description 视频描述
  * @param category 视频分类
- * @param playUrl 播放 URL（解析后）
+ * @param playUrl 播放 URL（原始字符串，格式：线路1$url1#线路2$url2$$$...）
+ * @param playFrom 播放线路来源（格式：线路1$$$线路2$$$...）
  * @param sourceUrl 源站 URL
+ * @param remarks 备注信息（如：更新至第X集、HD高清）
+ * @param year 年份
+ * @param area 地区
+ * @param actor 演员
+ * @param director 导演
+ * @param score 评分
  * @param createdAt 创建时间戳
  */
 data class Video(
@@ -22,9 +34,26 @@ data class Video(
     val description: String?,
     val category: String?,
     val playUrl: String?,
+    val playFrom: String? = null,
     val sourceUrl: String,
+    val remarks: String? = null,
+    val year: String? = null,
+    val area: String? = null,
+    val actor: String? = null,
+    val director: String? = null,
+    val score: String? = null,
     val createdAt: Long = System.currentTimeMillis()
-)
+) {
+    /**
+     * 是否有播放URL
+     */
+    fun hasPlayUrl(): Boolean = !playUrl.isNullOrBlank()
+
+    /**
+     * 是否为详情数据（有完整的播放URL）
+     */
+    fun isDetailLoaded(): Boolean = hasPlayUrl()
+}
 
 /**
  * 视频分类数据模型
