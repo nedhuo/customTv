@@ -169,6 +169,9 @@ interface TvBoxSourceDao {
 
 @Dao
 interface SiteDao {
+    @Query("SELECT * FROM sites ORDER BY tvBoxSourceId, priority ASC, name ASC")
+    fun getAllSitesAllSources(): Flow<List<SiteEntity>>
+
     @Query("SELECT * FROM sites WHERE tvBoxSourceId = :tvBoxSourceId ORDER BY priority ASC, name ASC")
     fun getAllSites(tvBoxSourceId: String): Flow<List<SiteEntity>>
 

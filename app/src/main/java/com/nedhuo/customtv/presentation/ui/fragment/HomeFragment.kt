@@ -129,8 +129,16 @@ class HomeFragment : Fragment() {
                 launch { viewModel.selectedCategory.collect { category -> updateCategorySelection(category) } }
                 launch { 
                     viewModel.currentSource.collect { source -> 
-                        binding.btnSourceSelector.text = source?.name ?: "Select Source"
+                        binding.btnSourceSelector.text = source?.name ?: "未选择站点"
                     } 
+                }
+                launch {
+                    viewModel.availableSources.collect { sources ->
+                        // 当可用源列表发生变化时，更新按钮状态
+                        if (sources.isNotEmpty()) {
+                            binding.btnSourceSelector.isEnabled = true
+                        }
+                    }
                 }
             }
         }
